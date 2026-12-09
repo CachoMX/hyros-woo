@@ -53,7 +53,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
   - Files: `includes/class-hyros-order-values.php`, `includes/class-hyros-settings.php`, `admin/views/settings-page.php`, `admin/js/hyros-woo-admin.js`, `tests/test-order-values.php`
   - Scope: S
 
-- [ ] **Task 4: Shipping tax "Added to taxes"** (Task 0 confirmed the taxes add up)
+- [x] **Task 4: Shipping tax "Added to taxes"** (Task 0 confirmed the taxes add up)
   - Description: third option of the "Shipping tax" select; sends the shipping tax as order-level `taxes` and leaves `shippingCost` net.
   - Acceptance:
     - [ ] With `in_taxes`, net 11.37 and tax 2.62 send `shippingCost` 11.37 and `taxes` 2.62.

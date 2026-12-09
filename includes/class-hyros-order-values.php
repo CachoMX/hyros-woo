@@ -16,7 +16,7 @@ class Hyros_Order_Values {
 
     public const OPTION = 'hyros_woo_order_values';
 
-    public const SHIPPING_TAX_MODES = ['exclude', 'in_shipping'];
+    public const SHIPPING_TAX_MODES = ['exclude', 'in_shipping', 'in_taxes'];
     public const COGS_TAX_MODES     = ['as_stored', 'remove_tax', 'add_tax'];
     public const ADJUST_TYPES       = ['none', 'percent', 'fixed'];
 
@@ -112,6 +112,18 @@ class Hyros_Order_Values {
             return 0.0; // Free shipping stays free: no adjustment on nothing.
         }
         return max(0.0, round(self::adjust($amount, $adjustment), 4));
+    }
+
+    /**
+     * Order-level taxes to report: the shipping tax, when the store wants it
+     * kept apart from the shipping amount. Hyros adds it to the item taxes
+     * and counts it as income (verified against the live API).
+     */
+    public function order_taxes(float $shipping_tax): float {
+        if ('in_taxes' !== $this->settings['shipping_tax']) {
+            return 0.0;
+        }
+        return max(0.0, round($shipping_tax, 4));
     }
 
     /**
