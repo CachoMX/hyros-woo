@@ -118,8 +118,9 @@ hyros-woo/
 ├── readme.txt                       # WordPress plugin readme
 ├── uninstall.php                    # Cleanup on plugin deletion
 ├── includes/
-│   ├── class-hyros-api.php          # REST client (367 lines)
-│   ├── class-hyros-tracker.php      # All WC hooks + ATC + retries (1,222 lines)
+│   ├── class-hyros-api.php          # REST client
+│   ├── class-hyros-tracker.php      # WC hooks: sales, ATC, consent, retries, locks
+│   ├── class-hyros-refunds.php      # Refunds: sale-level matching, progress, retries
 │   ├── class-hyros-settings.php     # Admin page + AJAX (405 lines)
 │   └── class-hyros-logger.php       # Audit log (494 lines)
 └── admin/
@@ -493,11 +494,14 @@ This guarantees that the order is **always linked to its cart** — even if the 
 
 ## 8. Refund Tracking — sale-level `PUT /sales` with order-level fallback
 
+All refund logic lives in `includes/class-hyros-refunds.php` (`Hyros_Refunds`, split out of the tracker in 1.2.2).
+
 ### Hooks
 
 ```php
-add_action('woocommerce_order_status_refunded',    [self::class, 'handle_refund'], 10, 1);
-add_action('woocommerce_order_partially_refunded', [self::class, 'handle_refund'], 10, 2);
+add_action('woocommerce_order_status_refunded',    [Hyros_Refunds::class, 'handle_refund'], 10, 1);
+add_action('woocommerce_order_partially_refunded', [Hyros_Refunds::class, 'handle_refund'], 10, 2);
+add_action('hyros_woo_retry_refund',               [Hyros_Refunds::class, 'handle_refund'], 10, 2); // WP-Cron retry
 ```
 
 The 2-arg variant supplies a `$refund_id` for **partial** refunds — full refunds use `$refund_id = 0`.
@@ -508,20 +512,35 @@ The 2-arg variant supplies a `$refund_id` for **partial** refunds — full refun
 
 ### Partial refund flow (`send_partial_refund()`)
 
-1. `collect_refund_lines()` reads the `WC_Order_Refund` line items and rebuilds each product's Hyros tag with the same `build_product_tag()` used at sale time (tag = product identity in Hyros).
-2. `resolve_order_sales()` calls `GET /sales?emails={billing_email}` and keeps the sales whose `orderId` matches this WC order, grouped by product tag.
+1. `collect_refund_lines()` reads the `WC_Order_Refund` line items and rebuilds each product's Hyros tag with the same `Hyros_Tracker::build_product_tag()` used at sale time (tag = product identity in Hyros). Each refund line is matched to its original order line through WooCommerce's `_refunded_item_id` meta, so two order lines of the same product at different prices stay apart (1.2.2); the product id is only a fallback.
+2. `resolve_order_sales()` calls `GET /sales?emails={billing_email}` (following `nextPageId`, up to 10 pages of 250) and keeps the sales whose `orderId` matches this WC order, grouped by product tag. Hyros does not return a tag exactly as sent — the price's decimal point is dropped (`$woocommerce-bracelet-89.42` comes back as `$woocommerce-bracelet-8942`, observed on a live account) — so tags are compared on letters and digits only (`tag_key()`, 1.2.2).
 3. Per refunded line: `PUT /sales?ids={saleId}&isRefunded=true&refundedAmount={cash}` where `{cash}` is the exact WooCommerce refund amount for that line (incl. its tax). The amount is ALWAYS sent explicitly (1.2.1): Hyros distributes the order's shipping cost into each sale's price, so an amount-less "full sale" refund would also return the product's shipping share that the customer never got back (order 490 regression: a $5.00 two-product refund on an order with $6.99 shipping was recorded as $8.50).
-4. Whatever the sale-level pass could not cover (shipping, fees, unmatched lines) goes out as `DELETE /orders/{id}?refundedAmount={remainder}`.
+4. Whatever the sale-level pass could not cover (shipping, fees, unmatched lines, rejected lines) goes out as `DELETE /orders/{id}?refundedAmount={remainder}`.
 
-### Fallbacks — a refund is never lost
+### Progress, retries and fallbacks — nothing lost, nothing sent twice (1.2.2)
+
+Every refund that is not fully recorded keeps a progress record in the `_hyros_refund_progress` order meta: the amount Hyros has accepted so far, the refund lines already applied at sale level, and the retries used. `_hyros_refunded_total` only ever grows by what Hyros accepted. A retry (`hyros_woo_retry_refund`, delays 5 min / 30 min / 2 h or the `Retry-After` Hyros returned, max 3) sends **only what is still outstanding**.
 
 | Situation | Behavior |
 |---|---|
 | Refund has no line items (amount-only) | Order-level `DELETE ?refundedAmount` directly |
-| `GET /sales` fails (key lacks the *Get Sales* role, transport error) | Order-level fallback immediately |
-| Sales not ingested yet (Hyros order creation is async) | One-shot WP-Cron retry (`hyros_woo_retry_refund`, 300 s) up to 3 attempts, then order-level fallback |
-| `PUT /sales` fails | Order-level fallback with the full amount |
+| `GET /sales` rejected (403 — key lacks the *Get Sales* role) | Order-level fallback immediately |
+| `GET /sales` fails transiently (timeout, 429, 5xx) | Nothing sent; retried |
+| Sales not ingested yet (Hyros order creation is async) | Nothing sent; retried |
+| One `PUT /sales` fails transiently | The other lines and the remainder are recorded; only that line is retried, still against its own sale |
+| One `PUT /sales` is rejected (4xx) | Only that line's amount is added to the order-level remainder |
+| The order-level remainder fails transiently | Sale-level amounts stay recorded; only the remainder is retried |
+| Any order-level call (full refund, amount-only refund) fails transiently | Retried |
+| A call is rejected for good, or retries run out and the final order-level fallback also fails | Logged as `refund_failed` with the amount still missing; the refund is **not** marked processed |
+| Retries run out | The whole outstanding amount is recorded order-wide instead of being lost |
 | Sale already refunded (second refund of the same product) | Picks the next un-refunded sale with the same tag |
+| The product's only sale already carries a refund | Amount goes order-wide (see limitation below) |
+| Order fully refunded while a partial refund still waits for its retry | The full refund sends only the delta Hyros lacks and marks every refund of the order processed, so the late retry sends nothing |
+| Two requests report refunds for the same order at once | Per-order refund lock (`hyros_woo_refund_lock_{order_id}`, 5 min TTL); the loser retries in 60 s |
+
+**Known limitation.** A sale that already carries a refund is never targeted again: the Hyros docs do not say whether `PUT /sales?refundedAmount` replaces or adds to the recorded amount. A second partial refund of the same line (e.g. 2 of 5 units, later 1 more) is therefore recorded order-wide — the order total stays right, the per-product split does not. Resolve by testing the endpoint's semantics on a sandbox account.
+
+**No idempotency key.** The Hyros API has none, so a call that timed out after Hyros accepted it can be recorded twice by its retry.
 
 Disable sale-level refunds entirely (restores pre-1.2.0 behavior) with:
 
@@ -532,11 +551,11 @@ add_filter('hyros_woo_item_level_refunds', '__return_false');
 ### Multi-partial-refund safety
 
 `_hyros_refund_event_ids` (array of refund IDs) deduplicates partial refunds — the same `WC_Order_Refund` is never sent twice.
-`_hyros_refunded_total` (cumulative amount) is used to compute the **delta** for full refunds arriving after partials.
+`_hyros_refunded_total` (cumulative amount accepted by Hyros) is used to compute the **delta** for full refunds arriving after partials.
 
 ### Pending refund queue
 
-If a refund happens **before** the sale was tracked (rare race condition), `queue_pending_refund()` stores the refund ID in `_hyros_pending_refunds`. After `send_sale()` succeeds, `flush_pending_refunds()` retries each queued refund.
+If a refund happens **before** the sale was tracked (rare race condition), `queue_pending_refund()` stores the refund ID in `_hyros_pending_refunds`. After `send_sale()` succeeds, `flush_pending_refunds()` empties the queue and hands each refund to `handle_refund()`, which from then on owns its retries.
 
 ### Requests
 
@@ -704,16 +723,24 @@ $require_consent = get_option('hyros_woo_require_consent', 'no') === 'yes';
 
 ### Check
 
-`has_tracking_consent()` returns `true` if either:
-1. The toggle is **off** (default — backwards-compatible).
-2. The toggle is **on** AND `wc_string_to_bool($order->get_meta('_marketing_optin'))` is true, OR the user's WC customer record has marketing consent recorded.
+`has_tracking_consent()` answers for the **current request**. It returns `true` if:
+1. The toggle is **off** (default — backwards-compatible), or
+2. The toggle is **on** AND `wp_has_consent('marketing')` (WP Consent API) is true, OR the `wp_consent_marketing` cookie is `yes` / `1` / `allow` / `granted`, OR the `hyros_woo_has_tracking_consent` filter returns true.
+
+### Consent for sales is stored on the order (1.2.2)
+
+A sale is usually reported from a payment-gateway webhook or a WP-Cron retry, where the shopper's cookie does not exist. `capture_consent()` therefore stores the shopper's answer in the `_hyros_consent` order meta (`yes` / `no`) at checkout (`woocommerce_checkout_order_created` and `woocommerce_store_api_checkout_order_processed`), and `handle_sale()` / `handle_retry()` read it through `order_has_consent()`:
+
+1. A stored `yes` or `no` decides.
+2. A subscription renewal has no checkout of its own and inherits the answer stored on the subscription's parent order.
+3. With no stored answer (orders created before 1.2.2, or by an admin) it falls back to `has_tracking_consent()` for the current request.
 
 ### Effects when consent is missing
 
 | Action | Behavior |
 |---|---|
 | `wp_head` script injection | Skipped — no third-party script in `<head>` |
-| `handle_sale` | Logged as `sale_skipped_no_consent`, retried later when consent recorded |
+| `handle_sale` / `handle_retry` | Logged as `sale_skipped_no_consent` |
 | `handle_add_to_cart` | Returns immediately — nothing captured into session |
 | `enqueue_checkout_script` | Not enqueued — guest capture script absent |
 | `send_cart_for_email` | Returns `{success: false, error: 'consent not granted'}` |
@@ -790,11 +817,13 @@ The logger redacts the API key from any logged URL or detail string before persi
 | `_hyros_retry_count` | int / `'non_retryable'` | `handle_retry()` | Retry counter |
 | `_hyros_cart_id` | string | `capture_cart_events()` / `maybe_send_cart()` | Hyros' `external_cart_id` |
 | `_hyros_cart_events` | array | `capture_cart_events()` | Pending ATC events to send before sale |
-| `_hyros_refund_event_ids` | int[] | `handle_refund()` | Processed partial refund IDs (dedup) |
-| `_hyros_refunded_total` | string (decimal) | `handle_refund()` | Cumulative refunded amount sent |
-| `_hyros_last_refund_at` | ISO 8601 | `handle_refund()` | Timestamp of last refund |
+| `_hyros_refund_event_ids` | int[] | `Hyros_Refunds` | Refund IDs fully recorded in Hyros (dedup) |
+| `_hyros_refunded_total` | string (decimal) | `Hyros_Refunds` | Cumulative refunded amount accepted by Hyros |
+| `_hyros_last_refund_at` | ISO 8601 | `Hyros_Refunds` | Timestamp of the last accepted refund amount |
+| `_hyros_refund_progress` | array | `Hyros_Refunds` | Per refund id (0 = full refund): `applied`, `lines`, `attempts` — only while a refund is not fully recorded |
+| `_hyros_consent` | `'yes'` / `'no'` | `capture_consent()` | Shopper's marketing consent at checkout (only when consent is required) |
 | `_hyros_cancel_failed_compensated` | `'yes'` | `handle_canceled_or_failed()` | Cancel-reversal idempotency |
-| `_hyros_pending_refunds` | array | `queue_pending_refund()` | Refunds awaiting sale tracking |
+| `_hyros_pending_refunds` | array | `Hyros_Refunds::queue_pending_refund()` | Refunds awaiting sale tracking |
 
 All meta is HPOS-aware (read/written via `$order->get_meta()` / `update_meta_data()` / `save()`).
 
@@ -833,13 +862,32 @@ Transients (auto-expiring):
 | Method | HTTP | Endpoint | Used by |
 |---|---|---|---|
 | `send_order(payload)` | POST | `/orders` | `handle_sale`, `handle_retry` |
-| `send_refund(orderId, amount)` | DELETE | `/orders/{id}?refundedAmount={n}` | `handle_refund`, `handle_canceled_or_failed` |
+| `send_refund(orderId, amount)` | DELETE | `/orders/{id}?refundedAmount={n}` | `Hyros_Refunds`, `handle_canceled_or_failed` |
+| `get_sales_for_email(email)` | GET | `/sales?emails={email}&pageSize=250[&pageId=…]` | `Hyros_Refunds::resolve_order_sales` |
+| `refund_sales(saleIds, amount, date)` | PUT | `/sales?ids=…&isRefunded=true&refundedAmount={n}` | `Hyros_Refunds::send_partial_refund` |
 | `send_click(payload)` | POST | `/clicks` | `send_cart_for_email` |
 | `send_cart(payload)` | POST | `/carts` | `send_cart_for_email`, `maybe_send_cart` |
 | `get_domains()` | GET | `/domains` | Settings: domain selector |
 | `get_tracking_script(domain)` | GET | `/tracking-script?domain=…` | Settings: cache script on save |
 | `get_account_info()` | GET | `/user-info` | Settings: account info card |
-| `validate_key(key)` (static) | GET | `/leads` | Settings: AJAX validate API key |
+| `validate_key(key)` (static) | GET | `/leads` | Settings: AJAX validate API key. 200 and 403 both mean the key is real (403 = valid key without the *Get Leads* role); 401 means it is not |
+
+### API key roles the plugin needs
+
+Hyros answers `403 Forbidden, missing api key roles` when a key lacks the role an endpoint requires.
+
+| Role | Needed for |
+|---|---|
+| Create Orders | Sales (`POST /orders`) |
+| Delete Orders | Order-level refunds and cancel/failed reversal (`DELETE /orders/{id}`) |
+| Get Sales | Sale-level refunds: look up the order's sales (`GET /sales`). Without it every refund falls back to order-level |
+| Update Sales | Sale-level refunds (`PUT /sales`) |
+| Create Carts | Add-to-cart / abandoned cart (`POST /carts`) |
+| Get Lead Clicks | Tracking script (`GET /tracking-script`) |
+
+Role names are taken from the Hyros API reference; confirm them on the API key screen of the Hyros account.
+
+Amounts in query strings are formatted with a dot decimal separator and no thousands separator regardless of the server locale.
 
 ### Auth header
 

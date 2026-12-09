@@ -17,6 +17,7 @@ delete_transient('hyros_woo_account_info');
 
 // Remove all scheduled retry events regardless of their $order_id argument.
 wp_unschedule_hook('hyros_woo_retry_sale');
+wp_unschedule_hook('hyros_woo_retry_refund');
 wp_unschedule_hook('hyros_woo_prune_logs');
 
 global $wpdb;
@@ -32,6 +33,8 @@ $meta_keys = [
     '_hyros_last_refund_at',
     '_hyros_cancel_failed_compensated',
     '_hyros_pending_refunds',
+    '_hyros_refund_progress',
+    '_hyros_consent',
 ];
 
 foreach ($meta_keys as $meta_key) {
@@ -47,6 +50,16 @@ if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $hpos_table)) === $hpos
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $wpdb->delete($hpos_table, ['meta_key' => $meta_key]);
     }
+}
+
+// Per-refund retry counters written by 1.2.0 and 1.2.1 (_hyros_refund_retry_{refund_id}).
+$legacy_retry_like = $wpdb->esc_like('_hyros_refund_retry_') . '%';
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $legacy_retry_like));
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $hpos_table)) === $hpos_table) {
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+    $wpdb->query($wpdb->prepare("DELETE FROM {$hpos_table} WHERE meta_key LIKE %s", $legacy_retry_like));
 }
 
 $logs_table = $wpdb->prefix . 'hyros_woo_logs';

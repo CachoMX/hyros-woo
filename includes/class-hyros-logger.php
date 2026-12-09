@@ -39,6 +39,8 @@ class Hyros_Logger {
             'refund_tracked'          => __('Refund — sent to Hyros', 'hyros-woo'),
             'refund_failed'           => __('Refund — failed', 'hyros-woo'),
             'refund_queued'           => __('Refund — queued until sale tracking', 'hyros-woo'),
+            'refund_retry_scheduled'  => __('Refund — retry scheduled', 'hyros-woo'),
+            'refund_sales_lookup_failed' => __('Refund — Hyros sales lookup failed', 'hyros-woo'),
             'click_failed'            => __('Click — failed', 'hyros-woo'),
             'sale_reversed_after_cancel' => __('Sale reversed after cancel/failed', 'hyros-woo'),
             'sale_reverse_failed'     => __('Sale reverse failed', 'hyros-woo'),

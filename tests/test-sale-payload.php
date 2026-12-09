@@ -90,6 +90,7 @@ class WC_Order {
 }
 
 require_once __DIR__ . '/../includes/class-hyros-tracker.php';
+require_once __DIR__ . '/../includes/class-hyros-refunds.php';
 
 // --------------------------------------------------------------- test harness
 
