@@ -456,6 +456,10 @@ class Hyros_Tracker {
         if ($shipping > 0) {
             $payload['shippingCost'] = $shipping;
         }
+        $order_taxes = $values->order_taxes($shipping_tax);
+        if ($order_taxes > 0) {
+            $payload['taxes'] = $order_taxes;
+        }
 
         // orderDiscount is deliberately omitted: WC_Order::get_discount_total() is the
         // same coupon money already reported per line as itemDiscount, and Hyros

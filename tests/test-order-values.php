@@ -147,6 +147,25 @@ check('item taxes are untouched', 17.48, $payload['items'][0]['taxes'] ?? null);
 $payload = payload_for_example_order(['shipping_tax' => 'in_shipping'], [], [0.0, 0.0]);
 check('free shipping sends no shippingCost', false, array_key_exists('shippingCost', $payload));
 
+// ------------------------- shipping tax: added to taxes
+
+echo "\nShipping tax: Added to taxes\n";
+
+$in_taxes = new Hyros_Order_Values(['shipping_tax' => 'in_taxes']);
+
+check('shipping stays net', 11.37, $in_taxes->shipping_cost(11.37, 2.62));
+check('the shipping tax is the order-level taxes', 2.62, $in_taxes->order_taxes(2.62));
+check('no order-level taxes in the other modes', [0.0, 0.0], [$unchanged->order_taxes(2.62), $in_shipping->order_taxes(2.62)]);
+
+$payload = payload_for_example_order(['shipping_tax' => 'in_taxes']);
+
+check('payload shippingCost is 11.37', 11.37, $payload['shippingCost'] ?? null);
+check('payload taxes is 2.62', 2.62, $payload['taxes'] ?? null);
+check('item taxes are untouched', 17.48, $payload['items'][0]['taxes'] ?? null);
+
+$payload = payload_for_example_order(['shipping_tax' => 'in_taxes'], [], [11.37, 0.0]);
+check('no taxes key when the shipping carries no tax', false, array_key_exists('taxes', $payload));
+
 // ------------------------- shipping adjustment
 
 echo "\nShipping adjustment\n";
@@ -162,6 +181,8 @@ check('free shipping is not adjusted', [0.0, 0.0], [$percent(23)->shipping_cost(
 
 $both = new Hyros_Order_Values(['shipping_tax' => 'in_shipping', 'shipping_adjust' => ['type' => 'percent', 'value' => 10]]);
 check('the adjustment applies after the shipping tax: 13.99 + 10%', 15.389, $both->shipping_cost(11.37, 2.62));
+check('the adjustment never touches the order-level taxes', 2.62,
+    (new Hyros_Order_Values(['shipping_tax' => 'in_taxes', 'shipping_adjust' => ['type' => 'percent', 'value' => 10]]))->order_taxes(2.62));
 
 $payload = payload_for_example_order(['shipping_adjust' => ['type' => 'percent', 'value' => 23]]);
 check('payload shippingCost with +23% is 13.9851', 13.9851, $payload['shippingCost'] ?? null);

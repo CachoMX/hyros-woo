@@ -323,9 +323,10 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                     <select id="hyros-ov-shipping-tax">
                                         <option value="exclude" <?php selected($order_values['shipping_tax'], 'exclude'); ?>><?php esc_html_e('Not sent', 'hyros-woo'); ?></option>
                                         <option value="in_shipping" <?php selected($order_values['shipping_tax'], 'in_shipping'); ?>><?php esc_html_e('Included in shipping', 'hyros-woo'); ?></option>
+                                        <option value="in_taxes" <?php selected($order_values['shipping_tax'], 'in_taxes'); ?>><?php esc_html_e('Added to taxes', 'hyros-woo'); ?></option>
                                     </select>
                                 </div>
-                                <span class="hyros-toggle-hint"><?php esc_html_e('WooCommerce stores shipping without its tax. "Included in shipping" sends the shipping amount the customer saw at checkout, so Hyros income matches the amount paid.', 'hyros-woo'); ?></span>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('WooCommerce stores shipping without its tax. "Included in shipping" sends the shipping amount the customer saw at checkout. "Added to taxes" keeps shipping without tax and reports its tax under Taxes. With either one, Hyros income matches the amount paid.', 'hyros-woo'); ?></span>
                             </div>
 
                             <div class="hyros-ov-row">
