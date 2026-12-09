@@ -229,4 +229,24 @@ check('with "Send COGS" off no costOfGoods is sent', false, array_key_exists('co
 $payload = payload_for_example_order(['cogs_adjust' => ['type' => 'fixed', 'value' => -20]], SEND_COGS);
 check('a cost adjusted down to 0 is not sent', false, array_key_exists('costOfGoods', $payload['items'][0] ?? []));
 
+// ------------------------- payment processing cost
+
+echo "\nPayment processing cost\n";
+
+$stripe_like = ['processing_percent' => 1.5, 'processing_fixed' => 1.0];
+$processing  = new Hyros_Order_Values($stripe_like);
+
+check('1.5% + 1.00 on 107.48 is 2.6122', '2.6122', d4($processing->hard_cost(107.48)));
+check('only a percentage', '3.1169', d4((new Hyros_Order_Values(['processing_percent' => 2.9]))->hard_cost(107.48)));
+check('only a fixed amount', '0.3000', d4((new Hyros_Order_Values(['processing_fixed' => 0.3]))->hard_cost(107.48)));
+check('nothing configured, nothing to send', 0.0, $unchanged->hard_cost(107.48));
+check('a free order has no processing cost', 0.0, $processing->hard_cost(0.0));
+
+$payload = payload_for_example_order($stripe_like);
+check('payload hardCost is 2.6122', '2.6122', d4((float) ($payload['hardCost'] ?? 0)));
+check('income fields are untouched', [11.37, 89.42], [$payload['shippingCost'] ?? null, $payload['items'][0]['price'] ?? null]);
+
+$payload = payload_for_example_order(['shipping_tax' => 'in_shipping']);
+check('no hardCost key when both are 0', false, array_key_exists('hardCost', $payload));
+
 finish();

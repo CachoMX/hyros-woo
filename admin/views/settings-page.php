@@ -371,6 +371,20 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                 <span class="hyros-toggle-hint"><?php esc_html_e('Changes the cost of each unit after the tax setting above. A fixed amount is per unit.', 'hyros-woo'); ?></span>
                             </div>
 
+                            <div class="hyros-ov-row">
+                                <label for="hyros-ov-processing-percent"><?php esc_html_e('Payment processing cost', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls">
+                                    <input type="number" step="any" min="0" max="100" id="hyros-ov-processing-percent"
+                                           value="<?php echo esc_attr($ov_number($order_values['processing_percent'])); ?>" placeholder="0" />
+                                    <span><?php esc_html_e('% of the order total, plus', 'hyros-woo'); ?></span>
+                                    <input type="number" step="any" min="0" id="hyros-ov-processing-fixed"
+                                           value="<?php echo esc_attr($ov_number($order_values['processing_fixed'])); ?>" placeholder="0"
+                                           aria-label="<?php esc_attr_e('Fixed payment processing cost per order', 'hyros-woo'); ?>" />
+                                    <span><?php esc_html_e('per order', 'hyros-woo'); ?></span>
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('What your payment provider charges, for example 2.9% plus 0.30. Hyros does not count it as income; it is added to the hard costs of the sale, next to taxes, shipping and cost of goods. Leave both empty to send nothing.', 'hyros-woo'); ?></span>
+                            </div>
+
                         </div>
                     </div>
 

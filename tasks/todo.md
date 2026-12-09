@@ -76,7 +76,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
   - Files: `includes/class-hyros-order-values.php`, `includes/class-hyros-tracker.php`, `includes/class-hyros-settings.php`, `admin/views/settings-page.php`, `admin/js/hyros-woo-admin.js`, tests
   - Scope: M
 
-- [ ] **Task 6: Payment processing cost sent as `hardCost`**
+- [x] **Task 6: Payment processing cost sent as `hardCost`**
   - Description: `hard_cost(order_total)` in the model; percentage and fixed inputs in the UI; help text states where Hyros shows the number (from Task 0).
   - Acceptance:
     - [ ] 1.5% + 1.00 on 107.48 sends `hardCost` 2.6122.
