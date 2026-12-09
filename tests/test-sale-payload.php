@@ -2,7 +2,7 @@
 /**
  * Regression test for the Hyros /orders payload built by Hyros_Tracker::send_sale().
  *
- * Reproduces WooCommerce order #491520 from checkout.toponefutures.com, where a
+ * Reproduces a discounted single-item order (fictitious buyer and product), where a
  * $76.30 sale was reported to Hyros as $0. Run with:  php tests/test-sale-payload.php
  *
  * No PHPUnit: the plugin has no test dependencies and this must stay runnable
@@ -78,11 +78,11 @@ class WC_Order {
     public function get_shipping_total(): float { return 0.0; }
     public function get_shipping_tax(): float { return 0.0; }
     public function get_currency(): string { return 'USD'; }
-    public function get_billing_email(): string { return 'vanheesneel@gmail.com'; }
-    public function get_billing_first_name(): string { return 'Neel'; }
-    public function get_billing_last_name(): string { return 'Van Hees'; }
-    public function get_billing_phone(): string { return '+320472936367'; }
-    public function get_customer_ip_address(): string { return '2a02:a03f:87de:9901:551c:f2c6:8c53:9f1f'; }
+    public function get_billing_email(): string { return 'buyer@example.com'; }
+    public function get_billing_first_name(): string { return 'Test'; }
+    public function get_billing_last_name(): string { return 'Buyer'; }
+    public function get_billing_phone(): string { return '+15555550100'; }
+    public function get_customer_ip_address(): string { return '2001:db8::1'; }
     public function get_date_paid() { return null; }
     public function get_meta($key, $single = true) { return $this->meta[$key] ?? ''; }
     public function update_meta_data($key, $value): void { $this->meta[$key] = $value; }
@@ -115,15 +115,15 @@ function build_payload(WC_Order $order): array {
     return $api->sent;
 }
 
-// ------------------------------------------------- case 1: real order #491520
-// Woo: Elite Daily | $50,000 | Tradovate/Ninjatrader — $218.00 x1, $141.70
+// ------------------------------------------------- case 1: discounted order
+// Woo: Pro Plan | $50,000 | Monthly/Annual — $218.00 x1, $141.70
 // discount, line total $76.30. Coupon "2.0" = $130.80. Order total = $76.30.
 
-echo "\nWooCommerce order #491520 — single line item, order total \$76.30\n";
+echo "\nDiscounted order — single line item, order total \$76.30\n";
 
 $order = new WC_Order(
-    491520,
-    [new WC_Order_Item_Product('Elite Daily | $50,000 | Tradovate/Ninjatrader', 1, 218.00, 76.30, 0.0, 12345)],
+    1001,
+    [new WC_Order_Item_Product('Pro Plan | $50,000 | Monthly/Annual', 1, 218.00, 76.30, 0.0, 12345)],
     130.80,
     76.30
 );
@@ -151,8 +151,8 @@ echo "\nTwo distinct products in one order — product identity must differ\n";
 $order2 = new WC_Order(
     999001,
     [
-        new WC_Order_Item_Product('Elite Daily | $50,000 | Tradovate/Ninjatrader', 1, 218.00, 76.30, 0.0, 12345),
-        new WC_Order_Item_Product('Activation Fee ACCESS', 1, 189.00, 189.00, 0.0, 67890),
+        new WC_Order_Item_Product('Pro Plan | $50,000 | Monthly/Annual', 1, 218.00, 76.30, 0.0, 12345),
+        new WC_Order_Item_Product('Setup Fee', 1, 189.00, 189.00, 0.0, 67890),
     ],
     141.70,
     265.30
