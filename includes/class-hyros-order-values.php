@@ -1,0 +1,147 @@
+<?php
+defined('ABSPATH') || exit;
+
+/**
+ * What a store wants sent to Hyros for shipping, taxes and costs.
+ *
+ * WooCommerce holds every amount net and its tax separately. Which of the two
+ * a store wants to see in Hyros depends on how it enters prices and costs, so
+ * it is a setting ("Order values") rather than a guess. With nothing stored,
+ * every method returns what HyrosWoo sent before the setting existed.
+ *
+ * The calculations take plain numbers, not a WC_Order, so they can be tested
+ * without WooCommerce.
+ */
+class Hyros_Order_Values {
+
+    public const OPTION = 'hyros_woo_order_values';
+
+    public const SHIPPING_TAX_MODES = ['exclude', 'in_shipping'];
+    public const COGS_TAX_MODES     = ['as_stored', 'remove_tax', 'add_tax'];
+    public const ADJUST_TYPES       = ['none', 'percent', 'fixed'];
+
+    /** A percentage adjustment below -100 would make an amount negative. */
+    private const PERCENT_MIN = -100.0;
+    private const PERCENT_MAX = 1000.0;
+
+    /** Upper bound for any fixed amount; only there to stop absurd input. */
+    private const AMOUNT_MAX = 1000000.0;
+
+    private const PROCESSING_PERCENT_MAX = 100.0;
+
+    private array $settings;
+
+    /**
+     * @param mixed $settings Stored or posted settings; anything invalid falls back to its default.
+     */
+    public function __construct($settings = []) {
+        $this->settings = self::sanitize($settings);
+    }
+
+    /**
+     * The store's saved settings.
+     */
+    public static function from_options(): self {
+        return new self(get_option(self::OPTION, []));
+    }
+
+    /**
+     * Settings that reproduce what HyrosWoo sent before 1.3.0.
+     */
+    public static function defaults(): array {
+        return [
+            'shipping_tax'       => 'exclude',
+            'shipping_adjust'    => ['type' => 'none', 'value' => 0.0],
+            'cogs_tax'           => 'as_stored',
+            'cogs_adjust'        => ['type' => 'none', 'value' => 0.0],
+            'processing_percent' => 0.0,
+            'processing_fixed'   => 0.0,
+        ];
+    }
+
+    /**
+     * Turn stored or posted settings into a complete, valid set.
+     *
+     * Unknown modes and non-numeric values become the default; numbers are
+     * clamped to their range. Never returns raw input.
+     *
+     * @param mixed $raw
+     */
+    public static function sanitize($raw): array {
+        $raw = is_array($raw) ? $raw : [];
+
+        return [
+            'shipping_tax'       => self::choice($raw['shipping_tax'] ?? null, self::SHIPPING_TAX_MODES),
+            'shipping_adjust'    => self::adjustment($raw['shipping_adjust'] ?? null),
+            'cogs_tax'           => self::choice($raw['cogs_tax'] ?? null, self::COGS_TAX_MODES),
+            'cogs_adjust'        => self::adjustment($raw['cogs_adjust'] ?? null),
+            'processing_percent' => self::clamp(self::number($raw['processing_percent'] ?? 0), 0.0, self::PROCESSING_PERCENT_MAX),
+            'processing_fixed'   => self::clamp(self::number($raw['processing_fixed'] ?? 0), 0.0, self::AMOUNT_MAX),
+        ];
+    }
+
+    /**
+     * The sanitised settings.
+     */
+    public function to_array(): array {
+        return $this->settings;
+    }
+
+    /**
+     * True when the settings are the defaults, so nothing differs from 1.2.x.
+     */
+    public function is_default(): bool {
+        return $this->settings === self::defaults();
+    }
+
+    /**
+     * One of the allowed values, or the first of them (the default).
+     *
+     * @param mixed    $value
+     * @param string[] $allowed
+     */
+    private static function choice($value, array $allowed): string {
+        return is_string($value) && in_array($value, $allowed, true) ? $value : $allowed[0];
+    }
+
+    /**
+     * A percentage or fixed-amount adjustment. A zero adjustment is no adjustment.
+     *
+     * @param mixed $raw
+     * @return array{type: string, value: float}
+     */
+    private static function adjustment($raw): array {
+        $none = ['type' => 'none', 'value' => 0.0];
+        if (!is_array($raw)) {
+            return $none;
+        }
+
+        $type = self::choice($raw['type'] ?? null, self::ADJUST_TYPES);
+        if ('none' === $type) {
+            return $none;
+        }
+
+        $value = self::number($raw['value'] ?? 0);
+        $value = 'percent' === $type
+            ? self::clamp($value, self::PERCENT_MIN, self::PERCENT_MAX)
+            : self::clamp($value, -self::AMOUNT_MAX, self::AMOUNT_MAX);
+
+        return 0.0 === $value ? $none : ['type' => $type, 'value' => $value];
+    }
+
+    /**
+     * A posted number. Accepts a decimal comma; anything else non-numeric is 0.
+     *
+     * @param mixed $value
+     */
+    private static function number($value): float {
+        if (is_string($value)) {
+            $value = str_replace(',', '.', trim($value));
+        }
+        return is_numeric($value) ? (float) $value : 0.0;
+    }
+
+    private static function clamp(float $value, float $min, float $max): float {
+        return round(max($min, min($max, $value)), 4);
+    }
+}

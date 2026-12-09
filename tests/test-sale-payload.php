@@ -76,6 +76,7 @@ class WC_Order {
     public function get_total(): float { return $this->total; }
     public function get_discount_total(): float { return $this->discount_total; }
     public function get_shipping_total(): float { return 0.0; }
+    public function get_shipping_tax(): float { return 0.0; }
     public function get_currency(): string { return 'USD'; }
     public function get_billing_email(): string { return 'vanheesneel@gmail.com'; }
     public function get_billing_first_name(): string { return 'Neel'; }
@@ -89,6 +90,7 @@ class WC_Order {
     public function save(): void {}
 }
 
+require_once __DIR__ . '/../includes/class-hyros-order-values.php';
 require_once __DIR__ . '/../includes/class-hyros-tracker.php';
 require_once __DIR__ . '/../includes/class-hyros-refunds.php';
 
@@ -134,6 +136,13 @@ check('net Hyros will record equals the Woo order total',
     76.30, (float) $item['price'] - (float) ($item['itemDiscount'] ?? 0));
 check('orderDiscount absent (already covered by itemDiscount)',
     false, array_key_exists('orderDiscount', $payload));
+// No "Order values" option is stored here: nothing may be added to the payload.
+check('order-level keys are exactly the 1.2.x ones',
+    ['email', 'items', 'orderId', 'date', 'currency', 'firstName', 'lastName', 'phoneNumbers', 'leadIps'],
+    array_keys($payload));
+check('item keys are exactly the 1.2.x ones',
+    ['name', 'price', 'externalId', 'quantity', 'tag', 'itemDiscount'],
+    array_keys($item));
 
 // --------------------------------- case 2: two products must not share a tag
 
