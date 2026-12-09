@@ -175,6 +175,20 @@ public function shipping_cost(float $shipping_net, float $shipping_tax): float {
 9. On a live test order with taxed shipping, Hyros Income equals the WooCommerce amount paid in both shipping-tax modes.
 10. All harnesses pass in CI on PHP 8.3 and the plugin lints on PHP 7.4.
 
+## Verified against the live API (2026-12-09)
+
+Test orders on a throwaway lead, read back with `GET /sales` and deleted afterwards.
+
+| Sent | Stored sale `price` | Stored `hardCost` |
+|---|---|---|
+| item 1.00, `items[].taxes` 0.23 | 1.23 | 0.23 |
+| the same + `shippingCost` 0.40 + order-level `taxes` 0.09 | 1.72 | 0.72 |
+| item 1.00, `items[].taxes` 0.23, `costOfGoods` 0.30, order-level `hardCost` 0.15 | 1.23 | 0.68 |
+
+- Order-level `taxes` is **added on top of** `items[].taxes`, and both count as income. `Added to taxes` is therefore safe to ship.
+- `shippingCost` counts as income.
+- Order-level `hardCost` is not added to income. It is stored in the sale's hard cost together with taxes, shipping and cost of goods, so Hyros shows it as part of total hard costs.
+
 ## Assumptions
 
 1. The feature lives in HyrosWoo (the client runs it), not in the official Hyros Tracking plugin, which only installs the tracking script.
@@ -185,9 +199,6 @@ public function shipping_cost(float $shipping_net, float $shipping_tax): float {
 
 ## Open questions
 
-1. **Does Hyros add the order-level `taxes` on top of `items[].taxes`?** The API reference says both are added to revenue but does not say how they combine. `Included in shipping` relies only on `shippingCost`, which live data shows is added to income; `Added to taxes` must be verified on a test account before it ships. If it cannot be verified, ship 1.3.0 without that mode.
-2. **How does Hyros display `hardCost` next to COGS, Shipping and Taxes?** Same verification.
-3. **Which Hyros account can take test orders?** The key in `.env.local` is the client's production account; nothing has been written to it.
-4. **Is the client's stored cost of goods really gross?** 10.15 on a 76.01 net line does not settle it. Ask which cost plugin they use and whether they enter costs with VAT.
-5. **Should the default become `Included in shipping` for new installs?** It is the correct income, but it makes two stores on the same version report differently. Recommendation: keep `Not sent` and mention the setting in the changelog.
-6. **Do existing orders need correcting in Hyros?** Out of scope here; needs a decision on whether a resync is wanted at all.
+1. **Is the client's stored cost of goods really gross?** 10.15 on a 76.01 net line does not settle it. Ask which cost plugin they use and whether they enter costs with VAT.
+2. **Should the default become `Included in shipping` for new installs?** It is the correct income, but it makes two stores on the same version report differently. Recommendation: keep `Not sent` and mention the setting in the changelog.
+3. **Do existing orders need correcting in Hyros?** Out of scope here; needs a decision on whether a resync is wanted at all.

@@ -93,12 +93,14 @@ class WC_Order {
     public array $refunds = [];
     public float $total_refunded = 0.0;
     public float $shipping_total = 0.0;
+    public string $status = 'processing';
 
     /** @param array<int, WC_Order_Item_Product> $items Keyed by item id, as in WooCommerce. */
     public function __construct(private int $id, private array $items, private float $total) {}
     public function get_id(): int { return $this->id; }
     public function get_items(): array { return $this->items; }
     public function get_total(): float { return $this->total; }
+    public function get_status(): string { return $this->status; }
     public function get_total_refunded(): float { return $this->total_refunded; }
     public function get_refunds(): array { return $this->refunds; }
     public function get_shipping_total(): float { return $this->shipping_total; }

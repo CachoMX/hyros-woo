@@ -4,38 +4,51 @@ defined('ABSPATH') || exit;
 /**
  * WooCommerce refunds → Hyros.
  *
- * A partial refund with line items is applied to the exact Hyros sales of the
- * refunded products (PUT /sales). Whatever cannot be matched to a sale —
- * shipping, fees, unmapped lines — is recorded order-wide
- * (DELETE /orders/{id}?refundedAmount=).
+ * Hyros stores a refund as an absolute amount, not a running sum (verified
+ * against the live API, 2026-12-09):
  *
- * Each refund keeps a progress record in order meta: the amount Hyros has
- * accepted so far, the lines already applied and the retries used. A retry
- * therefore sends only what is still outstanding, never an amount Hyros
- * already has.
+ *  - PUT /sales?ids={id}&isRefunded=true&refundedAmount=X sets that sale's
+ *    refunded amount to X. A second call replaces the first.
+ *  - DELETE /orders/{id}?refundedAmount=X sets the whole order's refunded
+ *    amount to X, split across its sales in proportion to their price. It
+ *    overwrites whatever each sale had, including sale-level refunds.
+ *  - DELETE /orders/{id} without an amount refunds every sale in full.
+ *
+ * Hyros also spreads an order's shipping evenly into the price of its sales,
+ * so a sale's price is the most that can be refunded on it.
+ *
+ * So a refund is never sent as "this event's amount". Every run works out
+ * what each Hyros sale of the order should show for everything WooCommerce
+ * has refunded so far, and sets the sales that differ. Running it twice is
+ * harmless, which is also what makes retries safe.
  */
 class Hyros_Refunds {
 
     private const RETRY_HOOK = 'hyros_woo_retry_refund';
 
-    /** Lock scope and lifetime: one refund per order is reported at a time. */
+    /** Lock scope and lifetime: one refund sync per order at a time. */
     private const LOCK_SCOPE = 'refund';
     private const LOCK_TTL   = 300;
 
     /** Delay before trying again when another request holds the order's refund lock. */
     private const LOCK_RETRY_DELAY = 60;
 
+    /** Amounts closer than this are the same amount. */
+    private const EPSILON = 0.005;
+
     /**
-     * Track a full or partial refund.
+     * Bring Hyros in line with what WooCommerce has refunded for an order.
      *
-     * Hooked to woocommerce_order_partially_refunded (2 args, $refund_id set),
-     * woocommerce_order_status_refunded (1 arg, $refund_id = 0) and the
-     * hyros_woo_retry_refund cron event.
+     * Hooked to woocommerce_order_partially_refunded, woocommerce_order_status_refunded
+     * and the hyros_woo_retry_refund cron event.
      *
      * @param int $order_id
-     * @param int $refund_id WC_Order_Refund ID for partial refunds; 0 for full.
-     * @return bool True when the refund is fully recorded in Hyros (or there was
-     *              nothing to record). False when it is queued, scheduled for a
+     * @param int $refund_id The WC refund that triggered the call (0 for a full
+     *                       refund or a retry). Only used while the sale is not
+     *                       tracked yet; the sync itself always covers every
+     *                       refund of the order.
+     * @return bool True when Hyros matches WooCommerce (or there is nothing to
+     *              record). False when the sync is queued, scheduled for a
      *              retry, or failed.
      */
     public static function handle_refund(int $order_id, int $refund_id = 0): bool {
@@ -51,27 +64,41 @@ class Hyros_Refunds {
         }
 
         if (!Hyros_Tracker::acquire_order_lock($order_id, self::LOCK_SCOPE, self::LOCK_TTL)) {
-            // Another request is reporting a refund for this order right now.
-            self::schedule_retry($order_id, $refund_id, self::LOCK_RETRY_DELAY);
+            // Another request is syncing this order's refunds right now.
+            self::schedule_retry($order_id, self::LOCK_RETRY_DELAY);
             return false;
         }
 
         try {
-            // Re-read the order: another request may have recorded a refund while we waited.
+            // Re-read the order: another request may have synced it while we waited.
             $fresh = wc_get_order($order_id);
-            return self::process_refund($fresh ? $fresh : $order, $refund_id);
+            return self::process_refund($fresh ? $fresh : $order);
         } finally {
             Hyros_Tracker::release_order_lock($order_id, self::LOCK_SCOPE);
         }
     }
 
     /**
-     * Send whatever is still outstanding for one refund and persist the result.
+     * Sync the order's refunded total to Hyros and persist the result.
      */
-    private static function process_refund(\WC_Order $order, int $refund_id): bool {
-        $order_id  = (int) $order->get_id();
-        $processed = self::get_processed_refund_ids($order);
-        if ($refund_id > 0 && in_array($refund_id, $processed, true)) {
+    private static function process_refund(\WC_Order $order): bool {
+        $order_id = (int) $order->get_id();
+        $total    = self::money((float) $order->get_total());
+        $refunded = self::money((float) $order->get_total_refunded());
+        $recorded = (float) $order->get_meta('_hyros_refunded_total', true);
+        $attempts = (int) $order->get_meta('_hyros_refund_attempts', true);
+
+        // A "refunded" status is a full refund even when WooCommerce has not
+        // written its refund record yet.
+        $is_full = 'refunded' === $order->get_status()
+            || ($total > 0 && $refunded >= $total - self::EPSILON);
+        $target  = $is_full ? max($total, $refunded) : $refunded;
+
+        if ($target <= 0) {
+            return true;
+        }
+        // Hyros already shows this total and no retry is pending.
+        if (0 === $attempts && abs($target - $recorded) < self::EPSILON) {
             return true;
         }
 
@@ -80,96 +107,52 @@ class Hyros_Refunds {
             return false;
         }
 
-        $already_refunded = (float) $order->get_meta('_hyros_refunded_total', true);
-        $all_progress     = self::get_all_progress($order);
-        $progress         = $all_progress[$refund_id] ?? ['applied' => 0.0, 'lines' => [], 'attempts' => 0];
+        $final_attempt = $attempts >= Hyros_Tracker::MAX_RETRIES;
+        $outcome       = $is_full
+            ? self::refund_whole_order($api, $order_id)
+            : self::sync_refunds($api, $order, $target, $final_attempt);
+        $currency      = $order->get_currency();
 
-        $refund = $refund_id > 0 ? wc_get_order($refund_id) : null;
-        if ($refund instanceof \WC_Order_Refund) {
-            // Partial refund: this refund's own amount, minus what earlier attempts recorded.
-            $outstanding = abs((float) $refund->get_total()) - $progress['applied'];
-        } else {
-            // Full refund: everything WooCommerce has refunded that Hyros has not been told about.
-            $refund      = null;
-            $outstanding = (float) $order->get_total_refunded() - $already_refunded;
-        }
-        $outstanding = self::money($outstanding);
-        if ($outstanding <= 0) {
-            return true;
-        }
-
-        $final_attempt = $progress['attempts'] >= Hyros_Tracker::MAX_RETRIES;
-
-        $outcome = null !== $refund
-            ? self::send_partial_refund($api, $order, $refund, $outstanding, $progress['lines'], $final_attempt)
-            : self::send_order_level($api, $order_id, $outstanding);
-
-        $applied   = self::money($outcome['applied']);
-        $remaining = self::money($outstanding - $applied);
-
-        if ($applied > 0) {
-            $order->update_meta_data('_hyros_refunded_total', (string) self::money($already_refunded + $applied));
+        if ($outcome['synced']) {
+            $order->update_meta_data('_hyros_refunded_total', (string) $target);
             $order->update_meta_data('_hyros_last_refund_at', gmdate('c'));
-        }
-
-        $log_meta = [
-            'request_id' => implode(', ', array_filter($outcome['request_ids'])),
-            'total'      => (string) $applied,
-            'currency'   => $order->get_currency(),
-        ];
-
-        if ($remaining <= 0) {
-            if ($refund_id > 0) {
-                $processed[] = $refund_id;
-                unset($all_progress[$refund_id]);
-            } else {
-                // The delta covered every refund of the order, including any
-                // partial refund that was still waiting for a retry.
-                $processed    = array_merge($processed, self::get_refund_ids($order));
-                $all_progress = [];
-            }
-            $order->update_meta_data('_hyros_refund_event_ids', array_values(array_unique($processed)));
-            self::save_all_progress($order, $all_progress);
+            $order->delete_meta_data('_hyros_refund_attempts');
             $order->save();
 
-            Hyros_Logger::log($order_id, 'refund_tracked', self::describe($outcome), '', $log_meta);
+            Hyros_Logger::log(
+                $order_id,
+                'refund_tracked',
+                self::describe($outcome),
+                '',
+                [
+                    'request_id' => implode(', ', array_filter($outcome['request_ids'])),
+                    'total'      => (string) $target,
+                    'currency'   => $currency,
+                ]
+            );
             return true;
         }
 
-        // Part of the refund is still owed to Hyros.
-        $progress['applied'] = self::money($progress['applied'] + $applied);
-        $progress['lines']   = array_values(array_unique(array_merge($progress['lines'], $outcome['lines'])));
+        $reason = implode(' | ', array_unique(array_filter($outcome['errors'])));
 
-        $will_retry = $outcome['retryable'] && !$final_attempt;
-        $delay      = 0;
-        if ($will_retry) {
-            $delay = Hyros_Tracker::get_retry_delay_from_result($progress['attempts'], $outcome);
-            $progress['attempts']++;
-        }
+        if ($outcome['retryable'] && !$final_attempt) {
+            $delay = Hyros_Tracker::get_retry_delay_from_result($attempts, $outcome);
+            $order->update_meta_data('_hyros_refund_attempts', $attempts + 1);
+            $order->save();
+            self::schedule_retry($order_id, $delay);
 
-        $all_progress[$refund_id] = $progress;
-        self::save_all_progress($order, $all_progress);
-        $order->save();
-
-        $reason   = implode(' | ', array_unique(array_filter($outcome['errors'])));
-        $currency = $order->get_currency();
-
-        if ($will_retry) {
-            self::schedule_retry($order_id, $refund_id, $delay);
             Hyros_Logger::log(
                 $order_id,
                 'refund_retry_scheduled',
                 sprintf(
-                    '%s %s of this refund not recorded yet (%s). Retry %d/%d in %ds.',
-                    number_format($remaining, 2),
+                    'Refunded total %s %s not fully recorded yet (%s). Retry %d/%d in %ds.',
+                    number_format($target, 2),
                     $currency,
                     $reason,
-                    $progress['attempts'],
+                    $attempts + 1,
                     Hyros_Tracker::MAX_RETRIES,
                     $delay
-                ),
-                '',
-                $applied > 0 ? $log_meta : []
+                )
             );
             return false;
         }
@@ -178,57 +161,43 @@ class Hyros_Refunds {
             $order_id,
             'refund_failed',
             sprintf(
-                '%s %s of this refund could not be recorded in Hyros: %s',
-                number_format($remaining, 2),
+                'Refunded total %s %s could not be recorded in Hyros: %s',
+                number_format($target, 2),
                 $currency,
                 $reason
-            ),
-            '',
-            $applied > 0 ? $log_meta : []
+            )
         );
         return false;
     }
 
     /**
-     * Report a partial refund at the sale (product) level.
+     * Set every Hyros sale of a partly refunded order to the amount it should show.
      *
-     * Lines are matched to the order's Hyros sales by product tag. A line whose
-     * sale-level call fails with a transient error is left for the retry so it
-     * still lands on the right product; everything else that cannot be applied
-     * to a sale goes out order-wide. On the final attempt nothing is deferred:
-     * the whole outstanding amount is recorded order-wide instead of being lost.
+     * Refunded product lines land on their own sale. The rest of the refunded
+     * total (shipping, fees, amount-only refunds, lines without a matching
+     * sale) is spread evenly over the order's sales, the same way Hyros
+     * spreads the order's shipping into the sale prices.
      *
-     * @param Hyros_API        $api
-     * @param \WC_Order        $order
-     * @param \WC_Order_Refund $refund
-     * @param float            $outstanding   Amount of this refund Hyros does not have yet.
-     * @param int[]            $applied_lines Refund line keys already applied by earlier attempts.
-     * @param bool             $final_attempt True when no further retry will be scheduled.
+     * The order-level call is only a fallback: it records the right total but
+     * splits it by price across every product, and it overwrites sale-level
+     * amounts. It is used when the sales cannot be resolved or a sale-level
+     * call is rejected, and never alongside sale-level calls.
+     *
+     * @param Hyros_API $api
+     * @param \WC_Order $order
+     * @param float     $target        Everything WooCommerce has refunded for the order.
+     * @param bool      $final_attempt True when no further retry will be scheduled.
      * @return array Outcome, see new_outcome().
      */
-    private static function send_partial_refund(
-        Hyros_API $api,
-        \WC_Order $order,
-        \WC_Order_Refund $refund,
-        float $outstanding,
-        array $applied_lines,
-        bool $final_attempt
-    ): array {
+    private static function sync_refunds(Hyros_API $api, \WC_Order $order, float $target, bool $final_attempt): array {
         $order_id = (int) $order->get_id();
 
-        $item_level_enabled = (bool) apply_filters('hyros_woo_item_level_refunds', true, $order, $refund);
-        $pending_lines      = [];
-        if ($item_level_enabled) {
-            foreach (self::collect_refund_lines($order, $refund) as $key => $line) {
-                if (!in_array($key, $applied_lines, true)) {
-                    $pending_lines[$key] = $line;
-                }
-            }
-        }
+        $item_level_enabled = (bool) apply_filters('hyros_woo_item_level_refunds', true, $order);
+        $lines              = $item_level_enabled ? self::collect_refunded_lines($order) : [];
 
-        // Amount-only refund, or only the shipping/fee remainder is left.
-        if (empty($pending_lines)) {
-            return self::send_order_level($api, $order_id, $outstanding);
+        // Only amount-only refunds so far: nothing to attribute to a product.
+        if (empty($lines)) {
+            return self::set_order_total($api, $order_id, $target);
         }
 
         $lookup = self::resolve_order_sales($api, $order);
@@ -236,94 +205,195 @@ class Hyros_Refunds {
             if ($lookup['retryable'] && !$final_attempt) {
                 return self::deferred_outcome($lookup['error'], $lookup['retry_after']);
             }
-            // Missing API role, or out of retries — record it order-wide.
-            return self::send_order_level($api, $order_id, $outstanding);
+            // Missing API role, or out of retries — record the total order-wide.
+            return self::set_order_total($api, $order_id, $target);
         }
 
-        $sales_by_tag = $lookup['sales'];
-        if (empty($sales_by_tag)) {
+        $sales = $lookup['sales'];
+        if (empty($sales)) {
             if (!$final_attempt) {
                 // Hyros creates orders asynchronously; the sales are not there yet.
                 return self::deferred_outcome(__('Hyros sales not ingested yet.', 'hyros-woo'), 0);
             }
-            return self::send_order_level($api, $order_id, $outstanding);
+            return self::set_order_total($api, $order_id, $target);
+        }
+
+        $desired = self::desired_refunds($sales, $lines, $target);
+
+        // A sale that should show no refund but already has one (left by an
+        // earlier order-level split) cannot be cleared at sale level. Setting
+        // the order total replaces every sale's amount, so nothing is counted twice.
+        foreach ($sales as $sale) {
+            if ($desired[$sale['id']] <= 0 && $sale['refunded'] > self::EPSILON) {
+                return self::set_order_total($api, $order_id, $target);
+            }
         }
 
         $outcome     = self::new_outcome();
-        $deferred    = 0.0;
         $refund_date = gmdate('c');
         $currency    = $order->get_currency();
+        $rejected    = false;
 
-        foreach ($pending_lines as $key => $line) {
-            // The cash the customer actually got back for this line. Hyros sale
-            // prices include the distributed shipping share, so refunding a sale
-            // WITHOUT an explicit amount would refund item + shipping even when
-            // the shipping was not returned. Always send the exact amount.
-            $cash = min($line['cash'], self::money($outstanding - $outcome['applied'] - $deferred));
-            if ($cash <= 0) {
-                continue;
+        foreach ($sales as $sale) {
+            $want = $desired[$sale['id']];
+            if ($want <= 0 || abs($want - $sale['refunded']) < self::EPSILON) {
+                continue; // Nothing to refund on this sale, or Hyros already shows it.
             }
 
-            $sale = self::take_unrefunded_sale($sales_by_tag, $line['tag']);
-            if (null === $sale) {
-                continue; // No un-refunded sale for this product — the remainder covers it.
-            }
-
-            $result = $api->refund_sales([$sale['id']], $cash, $refund_date);
+            $result = $api->refund_sales([$sale['id']], $want, $refund_date);
             if ($result['success']) {
-                $outcome['applied']      += $cash;
-                $outcome['lines'][]       = $key;
                 $outcome['request_ids'][] = $result['request_id'];
-                $outcome['details'][]     = sprintf(
-                    '%s (%s%s %s)',
-                    $line['name'],
-                    $line['qty'] >= $sale['quantity'] ? 'full line, ' : 'partial, ',
-                    number_format($cash, 2),
-                    $currency
-                );
+                $outcome['details'][]     = sprintf('%s %s %s', $sale['name'], number_format($want, 2), $currency);
                 continue;
             }
 
             $outcome['errors'][] = $result['error'];
-            if (!empty($result['retryable']) && !$final_attempt) {
-                // Keep this line for the retry so it still lands on its own sale.
-                $deferred              += $cash;
+            if (!empty($result['retryable'])) {
                 $outcome['retryable']   = true;
                 $outcome['retry_after'] = max($outcome['retry_after'], (int) ($result['retry_after'] ?? 0));
-            }
-            // A rejected call (or the final attempt) falls into the remainder below.
-        }
-
-        // Shipping, fees, lines without a matching sale and rejected lines — order-wide.
-        $remainder = self::money($outstanding - $outcome['applied'] - $deferred);
-        if ($remainder > 0) {
-            $rest = self::send_order_level($api, $order_id, $remainder);
-
-            $outcome['applied']    += $rest['applied'];
-            $outcome['request_ids'] = array_merge($outcome['request_ids'], $rest['request_ids']);
-            $outcome['errors']      = array_merge($outcome['errors'], $rest['errors']);
-            $outcome['retryable']   = $outcome['retryable'] || $rest['retryable'];
-            $outcome['retry_after'] = max($outcome['retry_after'], $rest['retry_after']);
-            if ($rest['applied'] > 0) {
-                $outcome['details'][] = sprintf('remainder %s %s order-level', number_format($remainder, 2), $currency);
+            } else {
+                $rejected = true;
             }
         }
 
+        if (empty($outcome['errors'])) {
+            $outcome['synced'] = true;
+            $outcome['level']  = 'sale';
+            return $outcome;
+        }
+
+        // A transient failure is retried: the amounts are absolute, so sending
+        // them again is harmless and keeps each refund on its own product.
+        if ($outcome['retryable'] && !$rejected && !$final_attempt) {
+            return $outcome;
+        }
+
+        // A sale-level call was rejected, or retries ran out: at least record
+        // the right total. This replaces the per-product split.
+        $fallback           = self::set_order_total($api, $order_id, $target);
+        $fallback['errors'] = array_merge($outcome['errors'], $fallback['errors']);
+        return $fallback;
+    }
+
+    /**
+     * Work out the refunded amount each Hyros sale should show.
+     *
+     * No sale is ever set above its own price: Hyros cannot give back more
+     * income than it recorded. When WooCommerce refunded more than that (for
+     * example tax that was never sent to Hyros), every sale ends up fully
+     * refunded and the difference is left out.
+     *
+     * @param array $sales  The order's sales: id, tag_key, price, refunded, name.
+     * @param array $lines  Refunded product lines: tag, cash (cumulative over every refund).
+     * @param float $target Everything refunded for the order.
+     * @return array<string, float> Sale id => refunded amount.
+     */
+    private static function desired_refunds(array $sales, array $lines, float $target): array {
+        $desired = [];
+        $room    = [];
+        foreach ($sales as $sale) {
+            $desired[$sale['id']] = 0.0;
+            $room[$sale['id']]    = $sale['price'];
+        }
+        $rest = $target;
+
+        // 1. Each refunded line goes to its own sale. Two lines with the same
+        //    tag take two different sales, in order.
+        $taken = [];
+        foreach ($lines as $line) {
+            $key = self::tag_key($line['tag']);
+            foreach ($sales as $sale) {
+                $id = $sale['id'];
+                if ($sale['tag_key'] !== $key || isset($taken[$id])) {
+                    continue;
+                }
+                $taken[$id]    = true;
+                $give          = max(0.0, min($line['cash'], $room[$id], $rest));
+                $desired[$id] += $give;
+                $room[$id]    -= $give;
+                $rest         -= $give;
+                break;
+            }
+        }
+
+        // 2. Whatever is left (shipping, fees, amount-only refunds, unmatched
+        //    lines) is spread evenly over the sales that still have room.
+        while ($rest > self::EPSILON) {
+            $open = [];
+            foreach ($room as $id => $left) {
+                if ($left > self::EPSILON) {
+                    $open[] = $id;
+                }
+            }
+            if (empty($open)) {
+                break; // Every sale is fully refunded.
+            }
+
+            $share = $rest / count($open);
+            foreach ($open as $id) {
+                $give          = min($share, $room[$id]);
+                $desired[$id] += $give;
+                $room[$id]    -= $give;
+                $rest         -= $give;
+            }
+        }
+
+        // Round, then settle the rounding difference on one sale so the
+        // amounts add up to exactly what was assigned.
+        $assigned = $target - max(0.0, $rest);
+        foreach ($desired as $id => $amount) {
+            $desired[$id] = self::money($amount);
+        }
+        $difference = self::money($assigned - array_sum($desired));
+        if (abs($difference) > 0) {
+            $pick = null;
+            foreach ($sales as $sale) {
+                $id = $sale['id'];
+                // Adding goes to the sale with the most room, removing to the largest amount.
+                $score = $difference > 0 ? $sale['price'] - $desired[$id] : $desired[$id];
+                if (null === $pick || $score > $pick['score']) {
+                    $pick = ['id' => $id, 'score' => $score];
+                }
+            }
+            $desired[$pick['id']] = self::money($desired[$pick['id']] + $difference);
+        }
+
+        return $desired;
+    }
+
+    /**
+     * Refund the whole order (DELETE /orders/{id} without an amount): Hyros
+     * marks every sale of the order as fully refunded, whatever it had before.
+     *
+     * @return array Outcome, see new_outcome().
+     */
+    private static function refund_whole_order(Hyros_API $api, int $order_id): array {
+        $outcome = self::order_call_outcome($api->send_refund((string) $order_id));
+        if ($outcome['synced']) {
+            $outcome['level'] = 'full';
+        }
         return $outcome;
     }
 
     /**
-     * Record an amount against the whole order (DELETE /orders/{id}?refundedAmount=).
-     * Hyros spreads it evenly across the order's sales.
+     * Set the order's total refunded amount (DELETE /orders/{id}?refundedAmount=).
+     * Hyros splits it across the order's sales in proportion to their price.
      *
      * @return array Outcome, see new_outcome().
      */
-    private static function send_order_level(Hyros_API $api, int $order_id, float $amount): array {
+    private static function set_order_total(Hyros_API $api, int $order_id, float $total): array {
+        return self::order_call_outcome($api->send_refund((string) $order_id, $total));
+    }
+
+    /**
+     * Outcome of one DELETE /orders call.
+     */
+    private static function order_call_outcome(array $result): array {
         $outcome = self::new_outcome();
-        $result  = $api->send_refund((string) $order_id, $amount);
 
         if ($result['success']) {
-            $outcome['applied']       = $amount;
+            $outcome['synced']        = true;
+            $outcome['level']         = 'order';
             $outcome['request_ids'][] = $result['request_id'] ?? '';
             return $outcome;
         }
@@ -335,18 +405,18 @@ class Hyros_Refunds {
     }
 
     /**
-     * Result of one attempt at a refund.
+     * Result of one sync attempt.
      *
-     * @return array{applied: float, lines: int[], request_ids: string[], details: string[], errors: string[], retryable: bool, retry_after: int}
-     *         applied     Amount Hyros accepted in this attempt.
-     *         lines       Refund line keys applied at sale level in this attempt.
-     *         retryable   True when what is left failed for a transient reason.
+     * @return array{synced: bool, level: string, request_ids: string[], details: string[], errors: string[], retryable: bool, retry_after: int}
+     *         synced      True when Hyros now matches WooCommerce.
+     *         level       'sale', 'order' or 'full': how the amounts were recorded.
+     *         retryable   True when the failure was transient.
      *         retry_after Seconds Hyros asked us to wait (0 when it did not say).
      */
     private static function new_outcome(): array {
         return [
-            'applied'     => 0.0,
-            'lines'       => [],
+            'synced'      => false,
+            'level'       => '',
             'request_ids' => [],
             'details'     => [],
             'errors'      => [],
@@ -367,75 +437,83 @@ class Hyros_Refunds {
     }
 
     /**
-     * Activity-log text for a refund Hyros fully accepted.
+     * Activity-log text for a sync Hyros fully accepted.
      */
     private static function describe(array $outcome): string {
-        if (!empty($outcome['lines'])) {
-            return sprintf(
-                /* translators: list of refunded products */
-                __('Sale-level refund: %s', 'hyros-woo'),
-                implode(', ', $outcome['details'])
-            );
+        if ('sale' === $outcome['level']) {
+            return empty($outcome['details'])
+                ? __('Hyros already showed the refunded amounts.', 'hyros-woo')
+                : sprintf(
+                    /* translators: list of products with their refunded amount */
+                    __('Sale-level refund: %s', 'hyros-woo'),
+                    implode(', ', $outcome['details'])
+                );
         }
 
+        $text        = 'full' === $outcome['level']
+            ? __('Full refund: every sale of the order.', 'hyros-woo')
+            : __('Order-level refund: the total is split across the order\'s sales.', 'hyros-woo');
         $request_ids = implode(', ', array_filter($outcome['request_ids']));
-        return '' !== $request_ids
-            ? 'Request ID: ' . $request_ids
-            : __('Refund accepted by Hyros.', 'hyros-woo');
+        return '' !== $request_ids ? $text . ' Request ID: ' . $request_ids : $text;
     }
 
     /**
-     * Extract the product lines of a WC refund, matched back to the original
-     * order lines so the Hyros product tag can be rebuilt identically to the
-     * one sent at sale time.
+     * The order's refunded product lines, summed over every refund, each with
+     * the Hyros tag rebuilt exactly as it was sent at sale time.
      *
-     * @param \WC_Order        $order
-     * @param \WC_Order_Refund $refund
-     * @return array<int, array{tag: string, name: string, qty: int, cash: float}>
-     *         Keyed by the refund line's item id. `cash` is the amount returned
-     *         to the customer for the line, tax included.
+     * @param \WC_Order $order
+     * @return array<int, array{tag: string, name: string, cash: float}>
+     *         Keyed by the original order line's item id. `cash` is what the
+     *         customer got back for the line so far, tax included.
      */
-    private static function collect_refund_lines(\WC_Order $order, \WC_Order_Refund $refund): array {
+    private static function collect_refunded_lines(\WC_Order $order): array {
         $order_items = $order->get_items();
 
         // Fallback for refund lines that do not reference their original line.
         $by_product = [];
-        foreach ($order_items as $item) {
-            $by_product[self::product_key($item)] = $item;
+        foreach ($order_items as $item_id => $item) {
+            $by_product[self::product_key($item)] = $item_id;
         }
 
+        $cash = [];
+        foreach ($order->get_refunds() as $refund) {
+            foreach ($refund->get_items() as $refund_item) {
+                /** @var WC_Order_Item_Product $refund_item */
+                $amount = abs((float) $refund_item->get_total()) + abs((float) $refund_item->get_total_tax());
+                if ($amount <= 0) {
+                    continue;
+                }
+
+                // WooCommerce stores the original line's item id on each refund
+                // line. Matching on it keeps two lines of the same product apart.
+                $item_id = (int) $refund_item->get_meta('_refunded_item_id', true);
+                if ($item_id <= 0 || !isset($order_items[$item_id])) {
+                    $item_id = $by_product[self::product_key($refund_item)] ?? null;
+                }
+                if (null === $item_id) {
+                    continue; // Unknown line — its amount is spread with the rest.
+                }
+
+                $cash[$item_id] = ($cash[$item_id] ?? 0.0) + $amount;
+            }
+        }
+
+        // Order-line order, so two lines with the same tag always pair with the
+        // same sales, whichever was refunded first.
+        ksort($cash);
+
         $lines = [];
-        foreach ($refund->get_items() as $key => $refund_item) {
-            /** @var WC_Order_Item_Product $refund_item */
-            $qty  = abs((int) $refund_item->get_quantity());
-            $net  = abs((float) $refund_item->get_total());
-            $cash = self::money($net + abs((float) $refund_item->get_total_tax()));
-            if ($cash <= 0) {
-                continue;
-            }
+        foreach ($cash as $item_id => $amount) {
+            $item = $order_items[$item_id];
+            // Gross pre-discount unit price, exactly as send_sale() computes it.
+            $qty      = (int) $item->get_quantity();
+            $subtotal = (float) $item->get_subtotal();
+            $unit     = $qty > 0 ? round($subtotal / $qty, 4) : $subtotal;
 
-            // WooCommerce stores the original line's item id on each refund line.
-            // Matching on it keeps two lines of the same product apart.
-            $original_id = (int) $refund_item->get_meta('_refunded_item_id', true);
-            $source      = $original_id > 0 && isset($order_items[$original_id])
-                ? $order_items[$original_id]
-                : ($by_product[self::product_key($refund_item)] ?? null);
-
-            if (null !== $source) {
-                // Gross pre-discount unit price, exactly as send_sale() computes it.
-                $source_qty = (int) $source->get_quantity();
-                $subtotal   = (float) $source->get_subtotal();
-                $unit       = $source_qty > 0 ? round($subtotal / $source_qty, 4) : $subtotal;
-            } else {
-                $source = $refund_item;
-                $unit   = $qty > 0 ? round($net / $qty, 4) : $net;
-            }
-
-            $lines[(int) $key] = [
-                'tag'  => Hyros_Tracker::build_product_tag($source, $unit),
-                'name' => $refund_item->get_name(),
-                'qty'  => $qty,
-                'cash' => $cash,
+            $lines[$item_id] = [
+                'tag'  => Hyros_Tracker::build_product_tag($item, $unit),
+                'name' => $item->get_name(),
+                'cash' => self::money($amount),
             ];
         }
 
@@ -452,12 +530,12 @@ class Hyros_Refunds {
     }
 
     /**
-     * Fetch this order's sales from Hyros, grouped by product tag.
+     * Fetch this order's sales from Hyros.
      *
      * @param Hyros_API $api
      * @param \WC_Order $order
-     * @return array{success: bool, sales: array<string, array<int, array{id: string, quantity: int, refunded: float}>>, error: string, retryable: bool, retry_after: int}
-     *         `sales` is keyed by tag_key() of the product tag. It is empty when the lead has no sales for this order yet
+     * @return array{success: bool, sales: array<int, array{id: string, tag_key: string, name: string, price: float, refunded: float}>, error: string, retryable: bool, retry_after: int}
+     *         `sales` is empty when the lead has no sales for this order yet
      *         (not ingested). `success` is false when the lookup itself failed.
      */
     private static function resolve_order_sales(Hyros_API $api, \WC_Order $order): array {
@@ -483,47 +561,25 @@ class Hyros_Refunds {
         }
 
         $order_id = (string) $order->get_id();
-        $by_tag   = [];
+        $sales    = [];
         foreach ($lookup['sales'] as $sale) {
             if (!is_array($sale) || (string) ($sale['orderId'] ?? '') !== $order_id) {
                 continue;
             }
-            $tag = (string) ($sale['product']['tag'] ?? '');
-            $id  = (string) ($sale['id'] ?? '');
-            if ('' === $tag || '' === $id) {
+            $id = (string) ($sale['id'] ?? '');
+            if ('' === $id) {
                 continue;
             }
-            $by_tag[self::tag_key($tag)][] = [
+            $sales[] = [
                 'id'       => $id,
-                'quantity' => (int) ($sale['quantity'] ?? 1),
+                'tag_key'  => self::tag_key((string) ($sale['product']['tag'] ?? '')),
+                'name'     => (string) ($sale['product']['name'] ?? $id),
+                'price'    => max(0.0, (float) ($sale['price']['price'] ?? 0)),
                 'refunded' => (float) ($sale['price']['refunded'] ?? 0),
             ];
         }
 
-        return ['success' => true, 'sales' => $by_tag, 'error' => '', 'retryable' => false, 'retry_after' => 0];
-    }
-
-    /**
-     * Take the first sale of a product that has no refund recorded yet, so two
-     * refunds of the same product never land on the same sale.
-     *
-     * A sale that already carries a refund is never reused: whether
-     * PUT /sales?refundedAmount replaces or adds to the recorded amount is not
-     * documented, so a second refund of that product goes out order-wide.
-     *
-     * @param array  $sales_by_tag Modified in place: the returned sale is removed.
-     * @param string $tag
-     * @return array{id: string, quantity: int, refunded: float}|null
-     */
-    private static function take_unrefunded_sale(array &$sales_by_tag, string $tag): ?array {
-        $key = self::tag_key($tag);
-        foreach ($sales_by_tag[$key] ?? [] as $index => $sale) {
-            if ($sale['refunded'] <= 0) {
-                unset($sales_by_tag[$key][$index]);
-                return $sale;
-            }
-        }
-        return null;
+        return ['success' => true, 'sales' => $sales, 'error' => '', 'retryable' => false, 'retry_after' => 0];
     }
 
     /**
@@ -539,10 +595,10 @@ class Hyros_Refunds {
     }
 
     /**
-     * Schedule a one-shot cron run of handle_refund() for this refund.
+     * Schedule a one-shot cron run of handle_refund() for this order.
      */
-    private static function schedule_retry(int $order_id, int $refund_id, int $delay): void {
-        $args = [$order_id, $refund_id];
+    private static function schedule_retry(int $order_id, int $delay): void {
+        $args = [$order_id, 0];
         if (wp_next_scheduled(self::RETRY_HOOK, $args)) {
             return;
         }
@@ -550,7 +606,7 @@ class Hyros_Refunds {
     }
 
     /**
-     * Queue refund events that happen before sale tracking succeeds.
+     * Remember that a refund happened before sale tracking succeeded.
      */
     private static function queue_pending_refund(\WC_Order $order, int $refund_id): void {
         $pending = $order->get_meta('_hyros_pending_refunds', true);
@@ -582,9 +638,8 @@ class Hyros_Refunds {
     }
 
     /**
-     * Send the refunds that were queued while the sale was not tracked yet.
-     * Called once sale tracking succeeds. From here on each refund owns its
-     * own retries, so the queue is emptied whatever the outcome.
+     * Sync the refunds that happened while the sale was not tracked yet.
+     * Called once sale tracking succeeds. One sync covers every queued refund.
      */
     public static function flush_pending_refunds(\WC_Order $order): void {
         $pending = $order->get_meta('_hyros_pending_refunds', true);
@@ -595,66 +650,12 @@ class Hyros_Refunds {
         $order->delete_meta_data('_hyros_pending_refunds');
         $order->save();
 
-        foreach ($pending as $entry) {
-            self::handle_refund((int) $order->get_id(), isset($entry['refund_id']) ? (int) $entry['refund_id'] : 0);
-        }
-    }
-
-    /**
-     * @return int[] IDs of the WC refunds already fully recorded in Hyros.
-     */
-    private static function get_processed_refund_ids(\WC_Order $order): array {
-        $processed = $order->get_meta('_hyros_refund_event_ids', true);
-        return is_array($processed) ? array_map('intval', $processed) : [];
-    }
-
-    /**
-     * @return int[] IDs of every WC refund of the order.
-     */
-    private static function get_refund_ids(\WC_Order $order): array {
-        $ids = [];
-        foreach ($order->get_refunds() as $refund) {
-            $ids[] = (int) $refund->get_id();
-        }
-        return $ids;
-    }
-
-    /**
-     * Progress of the refunds that are not fully recorded yet.
-     *
-     * @return array<int, array{applied: float, lines: int[], attempts: int}> Keyed by refund id (0 = full refund).
-     */
-    private static function get_all_progress(\WC_Order $order): array {
-        $stored = $order->get_meta('_hyros_refund_progress', true);
-        if (!is_array($stored)) {
-            return [];
-        }
-
-        $progress = [];
-        foreach ($stored as $refund_id => $entry) {
-            if (!is_array($entry)) {
-                continue;
-            }
-            $progress[(int) $refund_id] = [
-                'applied'  => (float) ($entry['applied'] ?? 0),
-                'lines'    => array_map('intval', is_array($entry['lines'] ?? null) ? $entry['lines'] : []),
-                'attempts' => (int) ($entry['attempts'] ?? 0),
-            ];
-        }
-        return $progress;
-    }
-
-    private static function save_all_progress(\WC_Order $order, array $progress): void {
-        if (empty($progress)) {
-            $order->delete_meta_data('_hyros_refund_progress');
-            return;
-        }
-        $order->update_meta_data('_hyros_refund_progress', $progress);
+        self::handle_refund((int) $order->get_id());
     }
 
     /**
      * Round to the store's currency precision so float noise never shows up
-     * as a phantom remainder.
+     * as a phantom difference.
      */
     private static function money(float $amount): float {
         $decimals = function_exists('wc_get_price_decimals') ? (int) wc_get_price_decimals() : 2;

@@ -34,6 +34,7 @@ $meta_keys = [
     '_hyros_cancel_failed_compensated',
     '_hyros_pending_refunds',
     '_hyros_refund_progress',
+    '_hyros_refund_attempts',
     '_hyros_consent',
 ];
 
