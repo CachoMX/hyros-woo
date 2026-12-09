@@ -1,6 +1,6 @@
 # HyrosWoo — Plugin Documentation
 
-**Version:** 1.1.0
+**Version:** 1.3.0
 **Author:** Carlos Aragon
 **License:** GPL-2.0+
 **Text Domain:** `hyros-woo`
@@ -121,6 +121,7 @@ hyros-woo/
 │   ├── class-hyros-api.php          # REST client
 │   ├── class-hyros-tracker.php      # WC hooks: sales, ATC, consent, retries, locks
 │   ├── class-hyros-refunds.php      # Refunds: sync refunded amounts per sale, retries
+│   ├── class-hyros-order-values.php # "Order values" settings: shipping tax, cost of goods, processing cost
 │   ├── class-hyros-settings.php     # Admin page + AJAX (405 lines)
 │   └── class-hyros-logger.php       # Audit log (494 lines)
 └── admin/
@@ -273,6 +274,8 @@ Layer 1 prevents the same PHP request from double-firing when `$order->save()` t
   "phoneNumbers": ["+15551234567"],
   "leadIps": ["203.0.113.45"],
   "shippingCost": 12.50,
+  "taxes": 2.88,
+  "hardCost": 6.75,
   "cartId": "d49b708b-8e2e-4a91-a8b0-fa901a8c0a7f",
   "externalSubscriptionId": "999"
 }
@@ -284,16 +287,81 @@ Layer 1 prevents the same PHP request from double-firing when `$order->save()` t
 | `items[].price` | `(item_subtotal / qty)` rounded to 4dp | Gross per-unit price, before discount, excluding tax. Hyros records `price − itemDiscount`, so sending the discounted total here subtracts the discount twice |
 | `items[].taxes` | `(item_total_tax / qty)` rounded | Per-unit, only if > 0 |
 | `items[].itemDiscount` | `(subtotal − total) / qty` rounded | Per-unit, only if > 0 |
-| `items[].costOfGoods` | `_wc_cog_cost` product meta | Only if `hyros_woo_send_cogs` enabled and value > 0 |
+| `items[].costOfGoods` | `_wc_cog_cost` product meta | Only if `hyros_woo_send_cogs` enabled and value > 0. Tax basis and adjustment: see Order values |
 | `items[].tag` | `$woocommerce-<name-slug>-<gross unit price>` | The tag is the product's identity in Hyros, not a source marker: items sharing a tag collapse into one product. Matches the official Hyros WooCommerce integration so sales land on products the account already has. Override with the `hyros_woo_product_tag` filter |
 | `orderId` | `(string) $order->get_id()` | Used as Hyros' externalOrderId — also keys the `DELETE /orders` refund call |
 | `date` | `$order->get_date_paid()->format('c')` | ISO 8601 — falls back to `gmdate('c')` if absent |
 | `phoneNumbers` | `$order->get_billing_phone()` | Stripped to `[0-9+]`; only sent if non-empty |
 | `leadIps` | `$order->get_customer_ip_address()` | Helps Hyros match to ad clicks |
-| `shippingCost` | `$order->get_shipping_total()` | Only if > 0 |
+| `shippingCost` | `$order->get_shipping_total()` | Shipping without tax by default; only if > 0. Tax and adjustment: see Order values |
+| `taxes` | `$order->get_shipping_tax()` | Only with Shipping tax = `Added to taxes` and a shipping tax above 0 |
+| `hardCost` | order total × percentage + fixed amount | Only when a payment processing cost is configured |
 | `orderDiscount` | not sent | `get_discount_total()` is the same coupon money already reported per line as `itemDiscount`, and Hyros subtracts both |
 | `cartId` | `_hyros_cart_id` order meta or fresh `/carts` send | Links the sale to the previously-tracked cart |
 | `externalSubscriptionId` | `WC_Subscription` parent ID | Only for renewal orders |
+
+### Order values (1.3.0)
+
+WooCommerce holds every amount without tax and its tax separately. Which of the two a store wants in Hyros depends on how it enters prices and costs, so the settings page has an **Order Values** block. `Hyros_Order_Values` (`includes/class-hyros-order-values.php`) holds the settings and does the arithmetic; `send_sale()` reads the order and passes plain numbers in.
+
+**With nothing saved, the payload is exactly what 1.2.x sent.** The settings apply to orders sent from then on; orders already in Hyros do not change.
+
+| Setting | Options | Effect on the payload |
+|---|---|---|
+| Shipping tax | `Not sent` (default) | `shippingCost` = shipping without tax; the shipping tax is not sent |
+| | `Included in shipping` | `shippingCost` = shipping + its tax (the amount shown at checkout) |
+| | `Added to taxes` | `shippingCost` = shipping without tax; order-level `taxes` = the shipping tax. This is how the native Hyros WooCommerce integration reports it |
+| Shipping adjustment | `None` (default), `Percentage`, `Fixed amount` | Applied to `shippingCost` after the setting above: `amount × (1 + p/100)` or `amount + fixed`. Free shipping is never adjusted; the result is never negative |
+| Cost of goods tax | `Send as stored` (default) | `costOfGoods` = `_wc_cog_cost` |
+| | `Stored cost includes tax` | `costOfGoods` = cost ÷ (1 + rate) |
+| | `Stored cost excludes tax` | `costOfGoods` = cost × (1 + rate) |
+| Cost of goods adjustment | `None` (default), `Percentage`, `Fixed amount` | Applied per unit after the tax setting |
+| Payment processing cost | percentage + fixed amount, both 0 by default | Order-level `hardCost` = order total × p/100 + fixed. Not sent when 0 or when the order total is 0 |
+
+- `rate` is the order line's own effective rate, line tax ÷ line total, so no tax rate is configured and a line that carried no tax is sent as stored.
+- The cost-of-goods settings only matter while **Send Cost of Goods** is on.
+- Amounts are rounded to 4 decimals.
+- Product `price`, `taxes`, `itemDiscount` and `tag` are never affected. Refunds are unchanged: they send the cash WooCommerce returned.
+
+How Hyros treats these fields (verified against the live API on 2026-12-09): `shippingCost` and order-level `taxes` count as income, and order-level `taxes` is added on top of the item taxes. `hardCost` is kept out of income and added to the sale's hard costs together with taxes, shipping and cost of goods.
+
+**Worked example.** One line: 89.42 before discount, 76.01 after, 17.48 tax, stored cost 10.15. Shipping 11.37 + 2.62 tax. Paid 107.48.
+
+| Shipping tax | `shippingCost` | order `taxes` | Hyros income |
+|---|---|---|---|
+| Not sent | 11.37 | — | 104.86 |
+| Included in shipping | 13.99 | — | 107.48 |
+| Added to taxes | 11.37 | 2.62 | 107.48 |
+| Not sent, adjustment +23% | 13.9851 | — | 107.48 (rounded) |
+
+Cost of goods 10.15 with `Stored cost includes tax`: rate = 17.48 ÷ 76.01 = 0.22997, sent 8.2522. With `Stored cost excludes tax`: 12.4842. Processing cost 1.5% + 1.00: `hardCost` 2.6122.
+
+**Storage.** One option, `hyros_woo_order_values`:
+
+```php
+[
+    'shipping_tax'       => 'exclude',    // exclude | in_shipping | in_taxes
+    'shipping_adjust'    => ['type' => 'none', 'value' => 0.0],   // none | percent | fixed
+    'cogs_tax'           => 'as_stored',  // as_stored | remove_tax | add_tax
+    'cogs_adjust'        => ['type' => 'none', 'value' => 0.0],
+    'processing_percent' => 0.0,          // 0 … 100
+    'processing_fixed'   => 0.0,
+]
+```
+
+`Hyros_Order_Values::sanitize()` runs on save and on every read: an unknown mode or a non-numeric value becomes the default, percentages are clamped to −100…1000, and an adjustment of 0 is stored as `none`.
+
+**Activity log.** A tracked sale's log entry and order note name the non-default options that were applied, for example `Order values: shipping tax included in shipping; processing cost 1.5% + 1`. With the defaults the entry is unchanged.
+
+**Filter.** For anything the settings do not cover, `hyros_woo_order_payload` receives the final payload just before it is sent. A callback that returns a non-array is ignored.
+
+```php
+add_filter('hyros_woo_order_payload', function (array $payload, WC_Order $order): array {
+    // Example: report a flat handling fee as part of shipping.
+    $payload['shippingCost'] = ($payload['shippingCost'] ?? 0) + 1.50;
+    return $payload;
+}, 10, 2);
+```
 
 ### Response handling
 
@@ -860,6 +928,7 @@ All meta is HPOS-aware (read/written via `$order->get_meta()` / `update_meta_dat
 | `hyros_woo_track_subscriptions` | `'yes' \| 'no'` | `'yes'` | Track WC Subscriptions renewals |
 | `hyros_woo_track_add_to_cart` | `'yes' \| 'no'` | `'yes'` | Track ATC + abandoned cart capture |
 | `hyros_woo_send_cogs` | `'yes' \| 'no'` | `'no'` | Include `costOfGoods` in line items |
+| `hyros_woo_order_values` | array | not stored | "Order values" settings (see section 6). Absent means the 1.2.x payload |
 | `hyros_woo_inject_script` | `'yes' \| 'no'` | `'yes'` | Auto-inject script into `<head>` |
 | `hyros_woo_require_consent` | `'yes' \| 'no'` | `'no'` | Consent-gate all tracking |
 | `hyros_woo_logs` | array | `[]` | Last 200 log entries (fallback only) |

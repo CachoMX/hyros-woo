@@ -1,6 +1,6 @@
 # Spec: Order values — let a store choose what HyrosWoo sends for shipping, taxes and costs
 
-Status: draft, awaiting review. Target release: 1.3.0.
+Status: implemented in 1.3.0 (tasks 1-8 of `tasks/todo.md`). Not yet checked on a live store (task 9).
 
 ## Objective
 

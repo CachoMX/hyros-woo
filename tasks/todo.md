@@ -104,7 +104,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
   - Files: `includes/class-hyros-tracker.php`, `includes/class-hyros-logger.php`, tests
   - Scope: S
 
-- [ ] **Task 8: Docs, changelog, uninstall, version 1.3.0**
+- [x] **Task 8: Docs, changelog, uninstall, version 1.3.0**
   - Description: document the section, the option and the filter; add the changelog entry; delete `hyros_woo_order_values` on uninstall; bump the version.
   - Acceptance:
     - [ ] `HyrosWoo-Documentation.md` has an "Order values" section with the worked example and the option reference.
