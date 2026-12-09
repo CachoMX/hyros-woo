@@ -14,6 +14,16 @@ $account_cache   = get_transient('hyros_woo_account_info');
 $has_account     = is_array($account_cache) && !empty($account_cache);
 $order_values    = Hyros_Order_Values::from_options()->to_array();
 
+// A stored number for an <input type="number">: no locale decimal comma, no trailing zeros, blank for 0.
+$ov_number = static function (float $value): string {
+    return 0.0 === $value ? '' : rtrim(rtrim(number_format($value, 4, '.', ''), '0'), '.');
+};
+$ov_adjust_types = [
+    'none'    => __('None', 'hyros-woo'),
+    'percent' => __('Percentage', 'hyros-woo'),
+    'fixed'   => __('Fixed amount', 'hyros-woo'),
+];
+
 // Pre-batch order objects for the log table to avoid N+1 queries.
 $log_order_ids = array_filter(array_unique(array_column($recent_logs, 'order_id')));
 $log_orders    = [];
@@ -316,6 +326,21 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                     </select>
                                 </div>
                                 <span class="hyros-toggle-hint"><?php esc_html_e('WooCommerce stores shipping without its tax. "Included in shipping" sends the shipping amount the customer saw at checkout, so Hyros income matches the amount paid.', 'hyros-woo'); ?></span>
+                            </div>
+
+                            <div class="hyros-ov-row">
+                                <label for="hyros-ov-shipping-adjust-type"><?php esc_html_e('Shipping adjustment', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls hyros-ov-adjust">
+                                    <select id="hyros-ov-shipping-adjust-type" class="hyros-ov-adjust-type">
+                                        <?php foreach ($ov_adjust_types as $ov_type => $ov_label): ?>
+                                            <option value="<?php echo esc_attr($ov_type); ?>" <?php selected($order_values['shipping_adjust']['type'], $ov_type); ?>><?php echo esc_html($ov_label); ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <input type="number" step="any" id="hyros-ov-shipping-adjust-value" class="hyros-ov-adjust-value"
+                                           value="<?php echo esc_attr($ov_number($order_values['shipping_adjust']['value'])); ?>"
+                                           aria-label="<?php esc_attr_e('Shipping adjustment value', 'hyros-woo'); ?>" />
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('Changes the shipping amount after the setting above. Percentage 23 adds 23%; Fixed amount 2 adds 2.00 in the order currency. A negative number reduces it. Free shipping is never adjusted.', 'hyros-woo'); ?></span>
                             </div>
 
                         </div>

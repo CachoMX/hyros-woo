@@ -147,4 +147,26 @@ check('item taxes are untouched', 17.48, $payload['items'][0]['taxes'] ?? null);
 $payload = payload_for_example_order(['shipping_tax' => 'in_shipping'], [], [0.0, 0.0]);
 check('free shipping sends no shippingCost', false, array_key_exists('shippingCost', $payload));
 
+// ------------------------- shipping adjustment
+
+echo "\nShipping adjustment\n";
+
+$percent = fn(float $value) => new Hyros_Order_Values(['shipping_adjust' => ['type' => 'percent', 'value' => $value]]);
+$fixed   = fn(float $value) => new Hyros_Order_Values(['shipping_adjust' => ['type' => 'fixed', 'value' => $value]]);
+
+check('+23% on 11.37 is 13.9851', 13.9851, $percent(23)->shipping_cost(11.37, 2.62));
+check('fixed +2.00 on 11.37 is 13.37', 13.37, $fixed(2)->shipping_cost(11.37, 2.62));
+check('-100% leaves nothing', 0.0, $percent(-100)->shipping_cost(11.37, 2.62));
+check('a fixed reduction larger than the shipping never goes negative', 0.0, $fixed(-20)->shipping_cost(11.37, 2.62));
+check('free shipping is not adjusted', [0.0, 0.0], [$percent(23)->shipping_cost(0.0, 0.0), $fixed(2)->shipping_cost(0.0, 0.0)]);
+
+$both = new Hyros_Order_Values(['shipping_tax' => 'in_shipping', 'shipping_adjust' => ['type' => 'percent', 'value' => 10]]);
+check('the adjustment applies after the shipping tax: 13.99 + 10%', 15.389, $both->shipping_cost(11.37, 2.62));
+
+$payload = payload_for_example_order(['shipping_adjust' => ['type' => 'percent', 'value' => 23]]);
+check('payload shippingCost with +23% is 13.9851', 13.9851, $payload['shippingCost'] ?? null);
+
+$payload = payload_for_example_order(['shipping_adjust' => ['type' => 'percent', 'value' => -100]]);
+check('-100% sends no shippingCost', false, array_key_exists('shippingCost', $payload));
+
 finish();
