@@ -5,7 +5,7 @@ Requires at least: 5.8
 Tested up to: 6.8
 WC requires at least: 6.0
 WC tested up to: 9.9
-Stable tag: 1.2.2
+Stable tag: 1.3.0
 Requires PHP: 7.4
 License: GPL-2.0+
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -40,6 +40,16 @@ Optionally, define your API key in `wp-config.php` for added security:
 `define('HYROS_API_KEY', 'your-api-key-here');`
 
 == Changelog ==
+
+= 1.3.0 =
+* Feature: new **Order Values** settings. Choose what is sent to Hyros with each new order. Everything is optional: a store that changes nothing keeps sending exactly what it sent before.
+* Feature: Shipping tax. WooCommerce stores shipping without its tax and the plugin never sent that tax, so Hyros income was short by the shipping tax on every order with taxed shipping. "Included in shipping" sends the shipping amount shown at checkout; "Added to taxes" keeps shipping without tax and reports its tax under Taxes. Either one makes Hyros income equal the amount paid.
+* Feature: Shipping adjustment by a percentage or a fixed amount, for stores where WooCommerce holds no shipping tax.
+* Feature: Cost of goods can be sent without tax when the stored cost includes it, or with tax when it does not, using each order line's own tax rate. A percentage or fixed per-unit adjustment is available as well.
+* Feature: Payment processing cost (a percentage of the order total plus a fixed amount) sent as the order's hard cost. Hyros does not count it as income.
+* Feature: a tracked sale's activity-log entry lists the Order Values options that were applied to it.
+* Dev: `hyros_woo_order_payload` filter on the final `POST /orders` payload.
+* Note: the settings apply to orders sent after they are saved. Orders already in Hyros are not changed.
 
 = 1.2.2 =
 * Fix: a second refund on the same order or product replaced the first one in Hyros instead of adding to it. Hyros stores a refund as an absolute amount (`PUT /sales` sets a sale's refunded amount, `DELETE /orders?refundedAmount` sets the order's), so the plugin now always sends the cumulative amount WooCommerce has refunded, per sale.

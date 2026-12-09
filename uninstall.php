@@ -13,6 +13,7 @@ delete_option('hyros_woo_track_add_to_cart');
 delete_option('hyros_woo_send_cogs');
 delete_option('hyros_woo_inject_script');
 delete_option('hyros_woo_require_consent');
+delete_option('hyros_woo_order_values');
 delete_transient('hyros_woo_account_info');
 
 // Remove all scheduled retry events regardless of their $order_id argument.
