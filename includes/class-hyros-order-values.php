@@ -155,6 +155,21 @@ class Hyros_Order_Values {
     }
 
     /**
+     * Payment-processing cost of an order, reported as its hard cost.
+     *
+     * Hyros keeps a hard cost out of income and shows it with the sale's
+     * other costs (verified against the live API). An order nobody paid for
+     * has no processing cost.
+     */
+    public function hard_cost(float $order_total): float {
+        if ($order_total <= 0) {
+            return 0.0;
+        }
+        $cost = $order_total * $this->settings['processing_percent'] / 100 + $this->settings['processing_fixed'];
+        return max(0.0, round($cost, 4));
+    }
+
+    /**
      * Apply a percentage or fixed-amount adjustment.
      *
      * @param array{type: string, value: float} $adjustment

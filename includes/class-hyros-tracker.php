@@ -460,6 +460,10 @@ class Hyros_Tracker {
         if ($order_taxes > 0) {
             $payload['taxes'] = $order_taxes;
         }
+        $hard_cost = $values->hard_cost((float) $order->get_total());
+        if ($hard_cost > 0) {
+            $payload['hardCost'] = $hard_cost;
+        }
 
         // orderDiscount is deliberately omitted: WC_Order::get_discount_total() is the
         // same coupon money already reported per line as itemDiscount, and Hyros
