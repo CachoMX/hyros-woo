@@ -8,6 +8,10 @@ defined('ABSPATH') || exit;
  */
 class Hyros_API {
 
+    /** GET /sales page size (the API maximum) and how many pages to follow. */
+    private const SALES_PAGE_SIZE = 250;
+    private const SALES_MAX_PAGES = 10;
+
     private string $api_key;
 
     public function __construct(string $api_key) {
@@ -126,7 +130,7 @@ class Hyros_API {
     public function send_refund(string $order_id, float $amount = 0.0): array {
         $path = '/orders/' . rawurlencode($order_id);
         if ($amount > 0) {
-            $path .= '?refundedAmount=' . rawurlencode((string) $amount);
+            $path .= '?refundedAmount=' . rawurlencode(self::format_amount($amount));
         }
 
         $response = $this->request('DELETE', $path, [], true);
@@ -156,64 +160,54 @@ class Hyros_API {
     }
 
     /**
-     * PUT /orders/{orderId} — replace the order's items list.
-     * Hyros soft-deletes the order's existing sales and recreates them
-     * from the provided items (async, ~5 min).
-     *
-     * @param string $order_id
-     * @param array  $payload  Body with at least an 'items' array.
-     */
-    public function update_order(string $order_id, array $payload): array {
-        $response = $this->request('PUT', '/orders/' . rawurlencode($order_id), $payload, true);
-        if (!$response['success']) {
-            return [
-                'success'     => false,
-                'request_id'  => '',
-                'error'       => $response['error'],
-                'status_code' => $response['status_code'],
-                'retryable'   => $response['retryable'],
-                'retry_after' => $response['retry_after'],
-            ];
-        }
-
-        $body = is_array($response['data']) ? $response['data'] : [];
-        return [
-            'success'     => true,
-            'request_id'  => isset($body['request_id']) ? (string) $body['request_id'] : '',
-            'error'       => '',
-            'status_code' => $response['status_code'],
-            'retryable'   => false,
-            'retry_after' => 0,
-        ];
-    }
-
-    /**
      * GET /sales?emails= — retrieve the sales recorded for a lead email.
      * Used to resolve the Hyros sale ids belonging to a WooCommerce order
      * so refunds can be applied per product instead of order-wide.
      *
+     * Follows nextPageId so a repeat buyer's older orders are still found,
+     * up to SALES_MAX_PAGES pages.
+     *
      * @param string $email
-     * @return array{success: bool, sales: array, error: string, status_code: int}
+     * @return array{success: bool, sales: array, error: string, status_code: int, retryable: bool, retry_after: int}
      */
     public function get_sales_for_email(string $email): array {
-        $path     = '/sales?emails=' . rawurlencode($email) . '&pageSize=250';
-        $response = $this->request('GET', $path, [], true);
-        if (!$response['success']) {
-            return [
-                'success'     => false,
-                'sales'       => [],
-                'error'       => $response['error'],
-                'status_code' => $response['status_code'],
-            ];
+        $base_path = '/sales?emails=' . rawurlencode($email) . '&pageSize=' . self::SALES_PAGE_SIZE;
+        $sales     = [];
+        $page_id   = '';
+        $status    = 0;
+
+        for ($page = 0; $page < self::SALES_MAX_PAGES; $page++) {
+            $path     = '' === $page_id ? $base_path : $base_path . '&pageId=' . rawurlencode($page_id);
+            $response = $this->request('GET', $path, [], true);
+            if (!$response['success']) {
+                return [
+                    'success'     => false,
+                    'sales'       => [],
+                    'error'       => $response['error'],
+                    'status_code' => $response['status_code'],
+                    'retryable'   => $response['retryable'],
+                    'retry_after' => $response['retry_after'],
+                ];
+            }
+
+            $status = $response['status_code'];
+            $body   = is_array($response['data']) ? $response['data'] : [];
+            $batch  = isset($body['result']) && is_array($body['result']) ? $body['result'] : [];
+            $sales  = array_merge($sales, $batch);
+
+            $page_id = isset($body['nextPageId']) && is_string($body['nextPageId']) ? $body['nextPageId'] : '';
+            if ('' === $page_id || empty($batch)) {
+                break;
+            }
         }
 
-        $body  = is_array($response['data']) ? $response['data'] : [];
-        $sales = isset($body['result']) && is_array($body['result']) ? $body['result'] : [];
         return [
             'success'     => true,
             'sales'       => $sales,
             'error'       => '',
-            'status_code' => $response['status_code'],
+            'status_code' => $status,
+            'retryable'   => false,
+            'retry_after' => 0,
         ];
     }
 
@@ -241,7 +235,7 @@ class Hyros_API {
 
         $path = '/sales?ids=' . rawurlencode(implode(',', $sale_ids)) . '&isRefunded=true';
         if ($amount > 0) {
-            $path .= '&refundedAmount=' . rawurlencode((string) $amount);
+            $path .= '&refundedAmount=' . rawurlencode(self::format_amount($amount));
         }
         if ('' !== $date) {
             $path .= '&refundedDate=' . rawurlencode($date);
@@ -425,7 +419,10 @@ class Hyros_API {
 
     /**
      * Validate an API key by calling GET /leads.
-     * Returns true if the key is accepted (HTTP 200), false otherwise.
+     *
+     * Hyros answers 401 for a wrong, revoked or missing key and 403 for a
+     * valid key that lacks the role an endpoint needs. A 403 therefore still
+     * proves the key is real — it just does not have the Get Leads role.
      *
      * @param string $api_key
      * @return bool
@@ -442,7 +439,17 @@ class Hyros_API {
             return false;
         }
 
-        return (int) wp_remote_retrieve_response_code($response) === 200;
+        return in_array((int) wp_remote_retrieve_response_code($response), [200, 403], true);
+    }
+
+    /**
+     * Format a money amount for a query string: always a dot as the decimal
+     * separator (a float cast follows the server locale before PHP 8), no
+     * thousands separator, no float noise.
+     */
+    private static function format_amount(float $amount): string {
+        $formatted = rtrim(rtrim(number_format($amount, 4, '.', ''), '0'), '.');
+        return '' === $formatted ? '0' : $formatted;
     }
 
     /**
@@ -463,7 +470,7 @@ class Hyros_API {
 
         $found = [];
         foreach ($messages as $msg) {
-            if (strpos($msg, ':') !== false) {
+            if (is_string($msg) && strpos($msg, ':') !== false) {
                 [$key, $val] = explode(':', $msg, 2);
                 $found[trim($key)] = trim($val);
             }

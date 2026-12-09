@@ -5,7 +5,7 @@ Requires at least: 5.8
 Tested up to: 6.8
 WC requires at least: 6.0
 WC tested up to: 9.9
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 Requires PHP: 7.4
 License: GPL-2.0+
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -40,6 +40,20 @@ Optionally, define your API key in `wp-config.php` for added security:
 `define('HYROS_API_KEY', 'your-api-key-here');`
 
 == Changelog ==
+
+= 1.2.2 =
+* Fix: when one sale-level refund call failed after others had succeeded, the whole refund was sent again order-wide and the amounts Hyros already had were counted twice (a $5.00 refund could be recorded as $8.00). Only the part Hyros did not accept is sent now.
+* Fix: a refund that failed for a transient reason (timeout, rate limit, Hyros 5xx) was dropped. Refunds are now retried via WP-Cron (5 min, 30 min, 2 h, or the `Retry-After` Hyros returns) and each retry sends only what is still outstanding.
+* Fix: when the shipping/fee remainder of a partial refund failed, the refund was still stored as fully recorded. The recorded total now only grows by what Hyros accepted and the remainder is retried.
+* Fix: with "Require Marketing Consent" on, sales reported from a payment webhook or a WP-Cron retry were skipped because the shopper's consent cookie is not present there. Consent is now stored on the order at checkout and read from the order.
+* Fix: a refund line is matched to its original order line, so two lines of the same product at different prices no longer resolve to the wrong Hyros sale.
+* Fix: sale-level refunds never matched products with a decimal price. Hyros returns the product tag without the price's decimal point (`…-89.42` comes back as `…-8942`), so those lines fell back to the order-wide refund. Tags are now compared on letters and digits only.
+* Fix: refund amounts are formatted independently of the server locale (PHP 7.4 could send `5,5`).
+* Fix: the sales lookup follows pagination, so sale-level refunds also work for buyers with more than 250 sales.
+* Fix: API key validation accepts a valid key that lacks the Get Leads role (Hyros answers 403 for a missing role, 401 for a bad key).
+* Fix: two simultaneous refund events for the same order can no longer be reported at the same time (per-order refund lock).
+* Dev: refund logic moved to its own class, `Hyros_Refunds`. Unused `Hyros_API::update_order()` removed.
+* Dev: CI lints the plugin on PHP 7.4 and runs the test harnesses on PHP 8.3; new harnesses `tests/test-api-client.php` and `tests/test-consent.php`.
 
 = 1.2.1 =
 * Fix: full-line partial refunds now always send the exact WooCommerce refund amount (`refundedAmount`) instead of letting Hyros refund the sale's own price. Hyros distributes the order's shipping cost into each sale's price, so an amount-less refund also returned each product's shipping share that the customer never got back (e.g. a $5.00 two-product refund on an order with $6.99 shipping was recorded as $8.50 refunded in Hyros).
