@@ -170,6 +170,64 @@ class Hyros_Order_Values {
     }
 
     /**
+     * The non-default options, in words, for a sale's activity-log entry.
+     * Empty when nothing differs from the defaults.
+     *
+     * @param bool $cogs_sent Whether cost of goods is sent at all ("Send COGS").
+     */
+    public function describe(bool $cogs_sent): string {
+        $parts = [];
+
+        if ('in_shipping' === $this->settings['shipping_tax']) {
+            $parts[] = 'shipping tax included in shipping';
+        } elseif ('in_taxes' === $this->settings['shipping_tax']) {
+            $parts[] = 'shipping tax added to taxes';
+        }
+        if ('none' !== $this->settings['shipping_adjust']['type']) {
+            $parts[] = 'shipping ' . self::describe_adjustment($this->settings['shipping_adjust']);
+        }
+
+        if ($cogs_sent) {
+            if ('remove_tax' === $this->settings['cogs_tax']) {
+                $parts[] = 'cost of goods sent without tax';
+            } elseif ('add_tax' === $this->settings['cogs_tax']) {
+                $parts[] = 'cost of goods sent with tax';
+            }
+            if ('none' !== $this->settings['cogs_adjust']['type']) {
+                $parts[] = 'cost of goods ' . self::describe_adjustment($this->settings['cogs_adjust']);
+            }
+        }
+
+        if ($this->settings['processing_percent'] > 0 || $this->settings['processing_fixed'] > 0) {
+            $parts[] = sprintf(
+                'processing cost %s%% + %s',
+                self::plain($this->settings['processing_percent']),
+                self::plain($this->settings['processing_fixed'])
+            );
+        }
+
+        return empty($parts) ? '' : 'Order values: ' . implode('; ', $parts);
+    }
+
+    /**
+     * "+23%" or "-0.5 fixed".
+     *
+     * @param array{type: string, value: float} $adjustment
+     */
+    private static function describe_adjustment(array $adjustment): string {
+        $value = ($adjustment['value'] > 0 ? '+' : '') . self::plain($adjustment['value']);
+        return 'percent' === $adjustment['type'] ? $value . '%' : $value . ' fixed';
+    }
+
+    /**
+     * A number without trailing zeros, whatever the server locale.
+     */
+    private static function plain(float $number): string {
+        $text = rtrim(rtrim(number_format($number, 4, '.', ''), '0'), '.');
+        return '' === $text || '-' === $text ? '0' : $text;
+    }
+
+    /**
      * Apply a percentage or fixed-amount adjustment.
      *
      * @param array{type: string, value: float} $adjustment

@@ -93,7 +93,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 
 ## Phase 3 — Supportability and release
 
-- [ ] **Task 7: Activity log entry and developer filter**
+- [x] **Task 7: Activity log entry and developer filter**
   - Description: a sale's log entry lists the non-default options applied; `apply_filters('hyros_woo_order_payload', $payload, $order)` runs just before `send_order()`.
   - Acceptance:
     - [ ] With defaults the log entry is unchanged; with `in_shipping` it names the mode.

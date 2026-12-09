@@ -481,6 +481,10 @@ class Hyros_Logger {
                 $parsed    = self::parse_detail_for_display($entry);
                 $row_class = self::row_class($entry['event'] ?? '');
                 $summary   = $parsed['items_summary'] ?: $parsed['detail'];
+                // A tracked sale carries both: its items and the Order values options applied to it.
+                if (!empty($entry['meta']) && '' !== $parsed['items_summary'] && '' !== $parsed['detail']) {
+                    $summary .= ' — ' . $parsed['detail'];
+                }
                 printf(
                     '<tr class="%s"><td>%s</td><td>%s</td><td>%s</td></tr>',
                     esc_attr($row_class),
