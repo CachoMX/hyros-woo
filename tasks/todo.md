@@ -14,7 +14,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 
 ## Phase 1 — Shipping
 
-- [ ] **Task 1: `Hyros_Order_Values` settings model with legacy defaults**
+- [x] **Task 1: `Hyros_Order_Values` settings model with legacy defaults**
   - Description: new class that loads `hyros_woo_order_values`, sanitises it, and exposes the settings. No calculation yet beyond returning legacy values. Adds the regression test that the sale payload is unchanged when no option is stored.
   - Acceptance:
     - [ ] `Hyros_Order_Values::sanitize()` returns defaults for a missing option, unknown mode names and non-numeric values, and clamps percentages to −100…1000.

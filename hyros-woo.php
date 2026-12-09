@@ -36,6 +36,7 @@ spl_autoload_register(function(string $class): void {
         'Hyros_API'      => 'includes/class-hyros-api.php',
         'Hyros_Tracker'  => 'includes/class-hyros-tracker.php',
         'Hyros_Refunds'  => 'includes/class-hyros-refunds.php',
+        'Hyros_Order_Values' => 'includes/class-hyros-order-values.php',
         'Hyros_Settings' => 'includes/class-hyros-settings.php',
         'Hyros_Logger'   => 'includes/class-hyros-logger.php',
     ];

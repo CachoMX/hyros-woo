@@ -76,6 +76,8 @@ class WC_Order_Item_Product {
         private int $variation_id = 0,
         private array $meta = []
     ) {}
+    /** Stored cost of goods of the line's product (_wc_cog_cost); 0 for none. */
+    public float $cost = 0.0;
     public function get_name(): string { return $this->name; }
     public function get_quantity(): int { return $this->qty; }
     public function get_subtotal(): float { return $this->subtotal; }
@@ -83,7 +85,15 @@ class WC_Order_Item_Product {
     public function get_total_tax(): float { return $this->tax; }
     public function get_product_id(): int { return $this->product_id; }
     public function get_variation_id(): int { return $this->variation_id; }
-    public function get_product() { return null; }
+    public function get_product() {
+        if ($this->cost <= 0) {
+            return null;
+        }
+        return new class($this->cost) {
+            public function __construct(private float $cost) {}
+            public function get_meta($key, $single = true) { return '_wc_cog_cost' === $key ? (string) $this->cost : ''; }
+        };
+    }
     public function get_meta($key, $single = true) { return $this->meta[$key] ?? ''; }
 }
 
@@ -93,6 +103,7 @@ class WC_Order {
     public array $refunds = [];
     public float $total_refunded = 0.0;
     public float $shipping_total = 0.0;
+    public float $shipping_tax = 0.0;
     public string $status = 'processing';
 
     /** @param array<int, WC_Order_Item_Product> $items Keyed by item id, as in WooCommerce. */
@@ -104,6 +115,7 @@ class WC_Order {
     public function get_total_refunded(): float { return $this->total_refunded; }
     public function get_refunds(): array { return $this->refunds; }
     public function get_shipping_total(): float { return $this->shipping_total; }
+    public function get_shipping_tax(): float { return $this->shipping_tax; }
     public function get_currency(): string { return 'USD'; }
     public function get_billing_email(): string { return 'buyer@example.com'; }
     public function get_billing_first_name(): string { return 'Test'; }
@@ -194,6 +206,7 @@ class Hyros_API {
 }
 Hyros_API::reset();
 
+require_once __DIR__ . '/../includes/class-hyros-order-values.php';
 require_once __DIR__ . '/../includes/class-hyros-tracker.php';
 require_once __DIR__ . '/../includes/class-hyros-refunds.php';
 

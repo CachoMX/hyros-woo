@@ -1,0 +1,129 @@
+<?php
+/**
+ * Tests for the "Order values" settings (Hyros_Order_Values) and for what they
+ * make Hyros_Tracker::send_sale() put in the POST /orders payload.
+ *
+ * The rule that matters most: a store that changes nothing keeps sending
+ * exactly what it sent before the setting existed.
+ * Run with: php tests/test-order-values.php
+ */
+
+require_once __DIR__ . '/fakes.php';
+
+// ------------------------- settings: defaults and sanitising
+
+echo "\nNo settings stored — every option is at its default\n";
+
+reset_options();
+$defaults = Hyros_Order_Values::defaults();
+
+check('from_options() gives the defaults', $defaults, Hyros_Order_Values::from_options()->to_array());
+check('and reports itself as default', true, Hyros_Order_Values::from_options()->is_default());
+check('a stored non-array option gives the defaults', $defaults, (new Hyros_Order_Values('garbage'))->to_array());
+
+echo "\nValid settings are kept\n";
+
+$valid = [
+    'shipping_tax'       => 'in_shipping',
+    'shipping_adjust'    => ['type' => 'percent', 'value' => 23.0],
+    'cogs_tax'           => 'remove_tax',
+    'cogs_adjust'        => ['type' => 'fixed', 'value' => -0.5],
+    'processing_percent' => 1.5,
+    'processing_fixed'   => 1.0,
+];
+check('sanitize() returns them unchanged', $valid, Hyros_Order_Values::sanitize($valid));
+check('and they are not the defaults', false, (new Hyros_Order_Values($valid))->is_default());
+
+echo "\nPosted values arrive as strings\n";
+
+$posted = Hyros_Order_Values::sanitize([
+    'shipping_tax'       => 'in_shipping',
+    'shipping_adjust'    => ['type' => 'percent', 'value' => '23'],
+    'cogs_adjust'        => ['type' => 'fixed', 'value' => '1,25'],
+    'processing_percent' => ' 2.9 ',
+    'processing_fixed'   => '0.30',
+]);
+check('a numeric string becomes a number', ['type' => 'percent', 'value' => 23.0], $posted['shipping_adjust']);
+check('a decimal comma is accepted', ['type' => 'fixed', 'value' => 1.25], $posted['cogs_adjust']);
+check('surrounding spaces are ignored', 2.9, $posted['processing_percent']);
+check('processing fixed amount', 0.3, $posted['processing_fixed']);
+
+echo "\nInvalid input never reaches the stored settings\n";
+
+$bad = Hyros_Order_Values::sanitize([
+    'shipping_tax'       => 'gross',
+    'shipping_adjust'    => ['type' => 'multiply', 'value' => 5],
+    'cogs_tax'           => ['remove_tax'],
+    'cogs_adjust'        => 'percent',
+    'processing_percent' => 'abc',
+    'processing_fixed'   => -3,
+]);
+check('all of it falls back to the defaults', $defaults, $bad);
+
+check('a percentage above 1000 is clamped', 1000.0,
+    Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'percent', 'value' => '5000']])['shipping_adjust']['value']);
+check('a percentage below -100 is clamped', -100.0,
+    Hyros_Order_Values::sanitize(['cogs_adjust' => ['type' => 'percent', 'value' => -250]])['cogs_adjust']['value']);
+check('a non-numeric adjustment value is no adjustment', ['type' => 'none', 'value' => 0.0],
+    Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'percent', 'value' => 'lots']])['shipping_adjust']);
+check('a zero adjustment is no adjustment', ['type' => 'none', 'value' => 0.0],
+    Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'fixed', 'value' => '0']])['shipping_adjust']);
+check('a processing percentage above 100 is clamped', 100.0,
+    Hyros_Order_Values::sanitize(['processing_percent' => 400])['processing_percent']);
+check('an infinite number is clamped', 1000.0,
+    Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'percent', 'value' => '1e999']])['shipping_adjust']['value']);
+
+// ------------------------- payload: the example order
+
+/**
+ * The order from the spec: line 89.42 before discount, 76.01 after, 17.48 tax,
+ * stored cost of goods 10.15; shipping 11.37 + 2.62 tax; paid 107.48.
+ *
+ * @param array $order_values Stored "Order values" option; empty for none stored.
+ * @return array The POST /orders payload send_sale() built.
+ */
+function payload_for_example_order(array $order_values = [], array $options = []): array {
+    $item       = new WC_Order_Item_Product('Silver Bracelet', 1, 89.42, 76.01, 17.48, 900);
+    $item->cost = 10.15;
+
+    $order                 = new WC_Order(7001, [11 => $item], 107.48);
+    $order->shipping_total = 11.37;
+    $order->shipping_tax   = 2.62;
+
+    $GLOBALS['order_registry'] = [7001 => $order];
+    reset_options($options + ($order_values ? [Hyros_Order_Values::OPTION => $order_values] : []));
+    Hyros_Logger::$entries = [];
+    Hyros_API::reset();
+
+    Hyros_Tracker::handle_sale(7001);
+
+    $calls = Hyros_API::calls_to('send_order');
+    return $calls[0][1] ?? [];
+}
+
+const SEND_COGS = ['hyros_woo_send_cogs' => 'yes'];
+
+echo "\nNo settings stored — the payload is what 1.2.x sent\n";
+
+$payload = payload_for_example_order([], SEND_COGS);
+
+check(
+    'order-level keys',
+    ['email', 'items', 'orderId', 'date', 'currency', 'firstName', 'lastName', 'shippingCost'],
+    array_keys($payload)
+);
+check(
+    'item keys',
+    ['name', 'price', 'externalId', 'quantity', 'tag', 'taxes', 'itemDiscount', 'costOfGoods'],
+    array_keys($payload['items'][0] ?? [])
+);
+check('shippingCost is the net shipping', 11.37, $payload['shippingCost'] ?? null);
+check('costOfGoods is the stored cost', 10.15, $payload['items'][0]['costOfGoods'] ?? null);
+check('item price, taxes and discount', [89.42, 17.48, 13.41], [
+    $payload['items'][0]['price'] ?? null,
+    $payload['items'][0]['taxes'] ?? null,
+    $payload['items'][0]['itemDiscount'] ?? null,
+]);
+check('product tag', '$woocommerce-silver-bracelet-89.42', $payload['items'][0]['tag'] ?? null);
+
+finish();
