@@ -204,6 +204,17 @@
     });
 
     /* ------------------------------------------------------------------
+       Order values — amounts sent with each order
+       ------------------------------------------------------------------ */
+
+    // Shape of the hyros_woo_order_values option; the server validates every value.
+    function collectOrderValues() {
+        return {
+            shipping_tax: $('#hyros-ov-shipping-tax').val()
+        };
+    }
+
+    /* ------------------------------------------------------------------
        Save Settings button
        ------------------------------------------------------------------ */
 
@@ -232,7 +243,8 @@
             track_add_to_cart:    $('input[name="track_add_to_cart"]').is(':checked')   ? '1' : '',
             send_cogs:            $('input[name="send_cogs"]').is(':checked')           ? '1' : '',
             inject_script:        $('input[name="inject_script"]').is(':checked')       ? '1' : '',
-            require_consent:      $('input[name="require_consent"]').is(':checked')     ? '1' : ''
+            require_consent:      $('input[name="require_consent"]').is(':checked')     ? '1' : '',
+            order_values:         collectOrderValues()
         }, function (response) {
             log('Save response:', response);
             $btn.prop('disabled', false).text(i18n.saveSettings);
