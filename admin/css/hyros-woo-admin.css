@@ -354,6 +354,40 @@
     color: #50575e;
 }
 
+/* Order values: one row per setting, label above its controls. */
+.hyros-order-values {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 8px 0 4px;
+}
+
+.hyros-ov-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.hyros-form-row .hyros-ov-row label {
+    font-weight: 500;
+    margin-bottom: 0;
+}
+
+.hyros-ov-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.hyros-ov-controls input[type="number"] {
+    width: 110px;
+}
+
+.hyros-ov-row.is-disabled {
+    opacity: 0.55;
+}
+
 /* =========================================================================
    Order meta box (WC order detail page)
    ========================================================================= */

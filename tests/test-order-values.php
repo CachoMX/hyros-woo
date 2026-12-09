@@ -79,16 +79,17 @@ check('an infinite number is clamped', 1000.0,
  * The order from the spec: line 89.42 before discount, 76.01 after, 17.48 tax,
  * stored cost of goods 10.15; shipping 11.37 + 2.62 tax; paid 107.48.
  *
- * @param array $order_values Stored "Order values" option; empty for none stored.
+ * @param array   $order_values Stored "Order values" option; empty for none stored.
+ * @param array   $options      Other plugin options.
+ * @param float[] $shipping     Shipping net and shipping tax.
  * @return array The POST /orders payload send_sale() built.
  */
-function payload_for_example_order(array $order_values = [], array $options = []): array {
+function payload_for_example_order(array $order_values = [], array $options = [], array $shipping = [11.37, 2.62]): array {
     $item       = new WC_Order_Item_Product('Silver Bracelet', 1, 89.42, 76.01, 17.48, 900);
     $item->cost = 10.15;
 
     $order                 = new WC_Order(7001, [11 => $item], 107.48);
-    $order->shipping_total = 11.37;
-    $order->shipping_tax   = 2.62;
+    [$order->shipping_total, $order->shipping_tax] = $shipping;
 
     $GLOBALS['order_registry'] = [7001 => $order];
     reset_options($options + ($order_values ? [Hyros_Order_Values::OPTION => $order_values] : []));
@@ -125,5 +126,25 @@ check('item price, taxes and discount', [89.42, 17.48, 13.41], [
     $payload['items'][0]['itemDiscount'] ?? null,
 ]);
 check('product tag', '$woocommerce-silver-bracelet-89.42', $payload['items'][0]['tag'] ?? null);
+
+// ------------------------- shipping tax
+
+echo "\nShipping tax: Included in shipping\n";
+
+$in_shipping = new Hyros_Order_Values(['shipping_tax' => 'in_shipping']);
+$unchanged   = new Hyros_Order_Values();
+
+check('11.37 net + 2.62 tax is sent as 13.99', 13.99, $in_shipping->shipping_cost(11.37, 2.62));
+check('"Not sent" keeps the net 11.37', 11.37, $unchanged->shipping_cost(11.37, 2.62));
+check('free shipping stays free', [0.0, 0.0], [$in_shipping->shipping_cost(0.0, 0.0), $unchanged->shipping_cost(0.0, 0.0)]);
+
+$payload = payload_for_example_order(['shipping_tax' => 'in_shipping']);
+
+check('payload shippingCost is 13.99', 13.99, $payload['shippingCost'] ?? null);
+check('no order-level taxes', false, array_key_exists('taxes', $payload));
+check('item taxes are untouched', 17.48, $payload['items'][0]['taxes'] ?? null);
+
+$payload = payload_for_example_order(['shipping_tax' => 'in_shipping'], [], [0.0, 0.0]);
+check('free shipping sends no shippingCost', false, array_key_exists('shippingCost', $payload));
 
 finish();

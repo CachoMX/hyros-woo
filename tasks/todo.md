@@ -25,7 +25,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
   - Files: `includes/class-hyros-order-values.php` (new), `tests/test-order-values.php` (new), `tests/test-sale-payload.php`, `hyros-woo.php`
   - Scope: M
 
-- [ ] **Task 2: Shipping tax "Included in shipping", end to end**
+- [x] **Task 2: Shipping tax "Included in shipping", end to end**
   - Description: `shipping_cost(net, tax)` in the model, used by `send_sale()`; a "Shipping tax" select in a new **Order values** card with `Not sent` and `Included in shipping`; saved through `ajax_save` via `sanitize()`.
   - Acceptance:
     - [ ] With `in_shipping`, shipping net 11.37 and tax 2.62 send `shippingCost` 13.99 and no order-level `taxes`.

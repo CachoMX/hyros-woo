@@ -380,6 +380,7 @@ class Hyros_Tracker {
         $order_id  = $order->get_id();
         $items     = [];
         $send_cogs = get_option('hyros_woo_send_cogs', 'no') === 'yes';
+        $values    = Hyros_Order_Values::from_options();
 
         foreach ($order->get_items() as $item) {
             /** @var WC_Order_Item_Product $item */
@@ -447,8 +448,11 @@ class Hyros_Tracker {
             $payload['leadIps'] = [$customer_ip];
         }
 
-        // Order-level financials.
-        $shipping = (float) $order->get_shipping_total();
+        // Order-level financials. What goes into them is the store's choice
+        // (Settings → Order values); the defaults send what 1.2.x sent.
+        $shipping_net = (float) $order->get_shipping_total();
+        $shipping_tax = (float) $order->get_shipping_tax();
+        $shipping     = $values->shipping_cost($shipping_net, $shipping_tax);
         if ($shipping > 0) {
             $payload['shippingCost'] = $shipping;
         }

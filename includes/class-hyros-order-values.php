@@ -95,6 +95,20 @@ class Hyros_Order_Values {
     }
 
     /**
+     * Shipping amount to report for an order.
+     *
+     * WooCommerce stores shipping net. Whether its tax belongs in the shipping
+     * figure is the store's call.
+     */
+    public function shipping_cost(float $shipping_net, float $shipping_tax): float {
+        if ('exclude' === $this->settings['shipping_tax']) {
+            // Untouched, exactly as 1.2.x sent it.
+            return max(0.0, $shipping_net);
+        }
+        return max(0.0, round($shipping_net + $shipping_tax, 4));
+    }
+
+    /**
      * One of the allowed values, or the first of them (the default).
      *
      * @param mixed    $value

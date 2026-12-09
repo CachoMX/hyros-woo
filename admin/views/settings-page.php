@@ -12,6 +12,7 @@ $current_script  = get_option('hyros_woo_selected_script', '');
 $selected_domain = get_option('hyros_woo_selected_domain', '');
 $account_cache   = get_transient('hyros_woo_account_info');
 $has_account     = is_array($account_cache) && !empty($account_cache);
+$order_values    = Hyros_Order_Values::from_options()->to_array();
 
 // Pre-batch order objects for the log table to avoid N+1 queries.
 $log_order_ids = array_filter(array_unique(array_column($recent_logs, 'order_id')));
@@ -294,6 +295,28 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                     <span class="hyros-toggle-hint"><?php esc_html_e('Only inject/send tracking when marketing consent is granted (wp_has_consent("marketing") or cookie fallback).', 'hyros-woo'); ?></span>
                                 </span>
                             </label>
+
+                        </div>
+                    </div>
+
+                    <!-- Order Values -->
+                    <div class="hyros-form-row" id="hyros-order-values">
+                        <label><?php esc_html_e('Order Values', 'hyros-woo'); ?></label>
+                        <p class="description">
+                            <?php esc_html_e('Optional. Choose the amounts sent to Hyros with each new order. Left as they are, the plugin sends what it has always sent. Orders already in Hyros do not change.', 'hyros-woo'); ?>
+                        </p>
+                        <div class="hyros-order-values">
+
+                            <div class="hyros-ov-row">
+                                <label for="hyros-ov-shipping-tax"><?php esc_html_e('Shipping tax', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls">
+                                    <select id="hyros-ov-shipping-tax">
+                                        <option value="exclude" <?php selected($order_values['shipping_tax'], 'exclude'); ?>><?php esc_html_e('Not sent', 'hyros-woo'); ?></option>
+                                        <option value="in_shipping" <?php selected($order_values['shipping_tax'], 'in_shipping'); ?>><?php esc_html_e('Included in shipping', 'hyros-woo'); ?></option>
+                                    </select>
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('WooCommerce stores shipping without its tax. "Included in shipping" sends the shipping amount the customer saw at checkout, so Hyros income matches the amount paid.', 'hyros-woo'); ?></span>
+                            </div>
 
                         </div>
                     </div>

@@ -391,6 +391,12 @@ class Hyros_Settings {
         update_option('hyros_woo_inject_script',       !empty($_POST['inject_script'])        ? 'yes' : 'no', false);
         update_option('hyros_woo_require_consent',     !empty($_POST['require_consent'])      ? 'yes' : 'no', false);
 
+        // Order values. Absent when the page still runs a cached script from an
+        // older version: keep what is stored instead of resetting it.
+        if (isset($_POST['order_values'])) {
+            update_option(Hyros_Order_Values::OPTION, Hyros_Order_Values::sanitize(wp_unslash($_POST['order_values'])), false);
+        }
+
         if (empty(trim($script_content))) {
             wp_send_json_success([
                 'message' => __('Settings saved — but no tracking script was provided. Validate your API key to auto-load it.', 'hyros-woo'),
