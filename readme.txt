@@ -42,9 +42,10 @@ Optionally, define your API key in `wp-config.php` for added security:
 == Changelog ==
 
 = 1.2.2 =
-* Fix: when one sale-level refund call failed after others had succeeded, the whole refund was sent again order-wide and the amounts Hyros already had were counted twice (a $5.00 refund could be recorded as $8.00). Only the part Hyros did not accept is sent now.
-* Fix: a refund that failed for a transient reason (timeout, rate limit, Hyros 5xx) was dropped. Refunds are now retried via WP-Cron (5 min, 30 min, 2 h, or the `Retry-After` Hyros returns) and each retry sends only what is still outstanding.
-* Fix: when the shipping/fee remainder of a partial refund failed, the refund was still stored as fully recorded. The recorded total now only grows by what Hyros accepted and the remainder is retried.
+* Fix: a second refund on the same order or product replaced the first one in Hyros instead of adding to it. Hyros stores a refund as an absolute amount (`PUT /sales` sets a sale's refunded amount, `DELETE /orders?refundedAmount` sets the order's), so the plugin now always sends the cumulative amount WooCommerce has refunded, per sale.
+* Fix: refunding a product together with shipping recorded only the shipping amount. The order-level call used for the shipping part overwrote the sale-level refund sent just before it. Refunded shipping and fees are now added to the sales themselves, so no order-level call is needed.
+* Fix: a refund that failed for a transient reason (timeout, rate limit, Hyros 5xx) was dropped. Refunds are now retried via WP-Cron (5 min, 30 min, 2 h, or the `Retry-After` Hyros returns). A retry sends the same absolute amounts again, so nothing can be counted twice.
+* Fix: a fully refunded order is reported with one full-refund call, so Hyros refunds exactly what it recorded for every sale.
 * Fix: with "Require Marketing Consent" on, sales reported from a payment webhook or a WP-Cron retry were skipped because the shopper's consent cookie is not present there. Consent is now stored on the order at checkout and read from the order.
 * Fix: a refund line is matched to its original order line, so two lines of the same product at different prices no longer resolve to the wrong Hyros sale.
 * Fix: sale-level refunds never matched products with a decimal price. Hyros returns the product tag without the price's decimal point (`…-89.42` comes back as `…-8942`), so those lines fell back to the order-wide refund. Tags are now compared on letters and digits only.

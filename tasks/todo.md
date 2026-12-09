@@ -8,16 +8,9 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 
 ## Phase 0 — Verify what Hyros does
 
-- [ ] **Task 0: Live verification of order-level `taxes` and `hardCost`** (no code, needs a test Hyros account)
-  - Description: send three orders to a non-client Hyros account and read them back with `GET /sales`: (a) `items[].taxes` only, (b) `items[].taxes` plus order-level `taxes`, (c) order-level `hardCost`. Record what Income, Taxes and hard cost show for each. Delete the test lead afterwards.
-  - Acceptance:
-    - [ ] Written answer: does order-level `taxes` add to `items[].taxes`?
-    - [ ] Written answer: where does `hardCost` appear, and is it kept out of income?
-    - [ ] Results added to SPEC.md, replacing open questions 1 and 2.
-  - Verify: the three request ids resolve to `PROCESSED` in `GET /requests/{id}`; test data removed.
-  - Dependencies: a Hyros account that may receive test orders.
-  - Files: `SPEC.md`
-  - Scope: XS
+- [x] **Task 0: Live verification of order-level `taxes` and `hardCost`** (done 2026-12-09)
+  - Result: order-level `taxes` is added on top of `items[].taxes` and both count as income. `hardCost` is kept out of income and stored in the sale's hard cost together with taxes, shipping and cost of goods. Details in SPEC.md, "Verified against the live API".
+  - Test lead and sales were deleted afterwards. Task 4 is unblocked.
 
 ## Phase 1 — Shipping
 
@@ -60,12 +53,11 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
   - Files: `includes/class-hyros-order-values.php`, `includes/class-hyros-settings.php`, `admin/views/settings-page.php`, `admin/js/hyros-woo-admin.js`, `tests/test-order-values.php`
   - Scope: S
 
-- [ ] **Task 4: Shipping tax "Added to taxes"** (only if Task 0 confirms the taxes add up)
+- [ ] **Task 4: Shipping tax "Added to taxes"** (Task 0 confirmed the taxes add up)
   - Description: third option of the "Shipping tax" select; sends the shipping tax as order-level `taxes` and leaves `shippingCost` net.
   - Acceptance:
     - [ ] With `in_taxes`, net 11.37 and tax 2.62 send `shippingCost` 11.37 and `taxes` 2.62.
     - [ ] No `taxes` key when the shipping tax is 0.
-    - [ ] If Task 0 did not confirm, this task is closed as "not shipped" and the option is absent from the UI and from `sanitize()`.
   - Verify: harnesses pass.
   - Dependencies: Task 0, Task 2.
   - Files: `includes/class-hyros-order-values.php`, `includes/class-hyros-tracker.php`, `admin/views/settings-page.php`, tests
