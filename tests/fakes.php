@@ -13,7 +13,12 @@ define('HYROS_WOO_VERSION', 'test');
 // ------------------------------------------------------------------ WordPress
 
 function __($text, $domain = null) { return $text; }
-function apply_filters($hook, $value, ...$args) { return $value; }
+/** Filters: set $GLOBALS['test_filters'][$hook] to a callable to hook one. */
+$GLOBALS['test_filters'] = [];
+function apply_filters($hook, $value, ...$args) {
+    $callback = $GLOBALS['test_filters'][$hook] ?? null;
+    return $callback ? $callback($value, ...$args) : $value;
+}
 function remove_accents($string) { return $string; }
 function sanitize_text_field($value) { return trim((string) $value); }
 function wp_unslash($value) { return $value; }

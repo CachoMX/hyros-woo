@@ -480,6 +480,12 @@ class Hyros_Tracker {
             }
         }
 
+        // Last word on the payload, for cases the settings do not cover.
+        $filtered = apply_filters('hyros_woo_order_payload', $payload, $order);
+        if (is_array($filtered)) {
+            $payload = $filtered;
+        }
+
         $result = $api->send_order($payload);
 
         // Build items summary for the activity log.
@@ -492,7 +498,8 @@ class Hyros_Tracker {
         Hyros_Logger::log(
             $order_id,
             $result['success'] ? 'sale_tracked' : 'sale_failed',
-            $result['success'] ? '' : $result['error'],
+            // On success: the non-default Order values options, empty with the defaults.
+            $result['success'] ? $values->describe($send_cogs) : $result['error'],
             $order->get_billing_email(),
             $result['success'] ? [
                 'items_summary' => $items_summary,

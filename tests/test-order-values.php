@@ -249,4 +249,58 @@ check('income fields are untouched', [11.37, 89.42], [$payload['shippingCost'] ?
 $payload = payload_for_example_order(['shipping_tax' => 'in_shipping']);
 check('no hardCost key when both are 0', false, array_key_exists('hardCost', $payload));
 
+// ------------------------- activity log
+
+/** The detail text of the sale_tracked entry logged by the last payload_for_example_order(). */
+function sale_log_detail(): ?string {
+    foreach (Hyros_Logger::$entries as $entry) {
+        if ('sale_tracked' === $entry[1]) {
+            return $entry[2];
+        }
+    }
+    return null;
+}
+
+echo "\nActivity log — a sale lists the non-default options applied to it\n";
+
+payload_for_example_order([], SEND_COGS);
+check('with the defaults the entry is unchanged (no detail)', '', sale_log_detail());
+
+payload_for_example_order(['shipping_tax' => 'in_shipping']);
+check('"Included in shipping" is named', 'Order values: shipping tax included in shipping', sale_log_detail());
+
+payload_for_example_order([
+    'shipping_tax'       => 'in_taxes',
+    'shipping_adjust'    => ['type' => 'percent', 'value' => 23],
+    'cogs_tax'           => 'remove_tax',
+    'cogs_adjust'        => ['type' => 'fixed', 'value' => -0.5],
+    'processing_percent' => 1.5,
+    'processing_fixed'   => 1,
+], SEND_COGS);
+check(
+    'every non-default option is listed',
+    'Order values: shipping tax added to taxes; shipping +23%; cost of goods sent without tax; cost of goods -0.5 fixed; processing cost 1.5% + 1',
+    sale_log_detail()
+);
+
+payload_for_example_order(['cogs_tax' => 'remove_tax']);
+check('cost-of-goods options are not listed while no cost of goods is sent', '', sale_log_detail());
+
+// ------------------------- developer filter
+
+echo "\nhyros_woo_order_payload filter\n";
+
+$GLOBALS['test_filters']['hyros_woo_order_payload'] = function (array $payload, WC_Order $order): array {
+    $payload['shippingCost'] = 5.0;
+    return $payload;
+};
+$payload = payload_for_example_order();
+check('a filter can change shippingCost and that is what is sent', 5.0, $payload['shippingCost'] ?? null);
+
+$GLOBALS['test_filters']['hyros_woo_order_payload'] = fn($payload, $order) => 'not a payload';
+$payload = payload_for_example_order();
+check('a filter that returns a non-array leaves the payload untouched', [11.37, '7001'], [$payload['shippingCost'] ?? null, $payload['orderId'] ?? null]);
+
+$GLOBALS['test_filters'] = [];
+
 finish();
