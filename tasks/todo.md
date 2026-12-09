@@ -65,7 +65,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 
 ## Phase 2 — Costs
 
-- [ ] **Task 5: Cost of goods tax handling and adjustment**
+- [x] **Task 5: Cost of goods tax handling and adjustment**
   - Description: `cost_of_goods(stored, line_total, line_tax)` in the model; `send_sale()` passes the line's totals; UI row with tax handling select and adjustment, disabled while "Send COGS" is off.
   - Acceptance:
     - [ ] 10.15 on a line with total 76.01 and tax 17.48 sends 8.2522 (`remove_tax`), 12.4842 (`add_tax`), 10.15 (`as_stored`).
