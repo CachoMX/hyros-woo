@@ -219,7 +219,9 @@
     function collectOrderValues() {
         return {
             shipping_tax:    $('#hyros-ov-shipping-tax').val(),
-            shipping_adjust: readAdjustment('shipping')
+            shipping_adjust: readAdjustment('shipping'),
+            cogs_tax:        $('#hyros-ov-cogs-tax').val(),
+            cogs_adjust:     readAdjustment('cogs')
         };
     }
 
@@ -233,6 +235,16 @@
 
     $(document).on('change', '.hyros-ov-adjust-type', syncAdjustmentInputs);
     syncAdjustmentInputs();
+
+    // The cost-of-goods settings do nothing while no cost of goods is sent.
+    function syncCogsRows() {
+        var sending = $('input[name="send_cogs"]').is(':checked');
+        $('.hyros-ov-cogs').toggleClass('is-disabled', !sending)
+            .find('select, input').prop('disabled', !sending);
+    }
+
+    $(document).on('change', 'input[name="send_cogs"]', syncCogsRows);
+    syncCogsRows();
 
     /* ------------------------------------------------------------------
        Save Settings button

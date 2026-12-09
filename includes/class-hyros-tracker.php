@@ -411,9 +411,9 @@ class Hyros_Tracker {
                 $product = $item->get_product();
                 if ($product) {
                     // Reads cost set by WooCommerce Cost of Goods (SkyVerge) or similar plugins.
-                    $cogs = (float) $product->get_meta('_wc_cog_cost', true);
+                    $cogs = $values->cost_of_goods((float) $product->get_meta('_wc_cog_cost', true), $item_total, $item_tax);
                     if ($cogs > 0) {
-                        $line_item['costOfGoods'] = round($cogs, 4);
+                        $line_item['costOfGoods'] = $cogs;
                     }
                 }
             }

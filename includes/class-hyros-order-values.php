@@ -127,6 +127,34 @@ class Hyros_Order_Values {
     }
 
     /**
+     * Cost of goods to report for one unit of an order line.
+     *
+     * A store enters its costs either with or without tax; Hyros should get
+     * them on the basis the store reports on. The rate is the order line's
+     * own (line tax ÷ line total), so no tax rate has to be configured and a
+     * line that carried no tax is left alone.
+     *
+     * @param float $stored     Cost as stored on the product.
+     * @param float $line_total Line total after discount, excluding tax.
+     * @param float $line_tax   Tax charged on the line.
+     */
+    public function cost_of_goods(float $stored, float $line_total, float $line_tax): float {
+        if ($stored <= 0) {
+            return 0.0;
+        }
+
+        $rate = $line_total > 0 ? max(0.0, $line_tax) / $line_total : 0.0;
+        $cost = $stored;
+        if ('remove_tax' === $this->settings['cogs_tax']) {
+            $cost = $stored / (1 + $rate);
+        } elseif ('add_tax' === $this->settings['cogs_tax']) {
+            $cost = $stored * (1 + $rate);
+        }
+
+        return max(0.0, round(self::adjust($cost, $this->settings['cogs_adjust']), 4));
+    }
+
+    /**
      * Apply a percentage or fixed-amount adjustment.
      *
      * @param array{type: string, value: float} $adjustment

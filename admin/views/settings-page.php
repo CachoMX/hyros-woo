@@ -344,6 +344,33 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                 <span class="hyros-toggle-hint"><?php esc_html_e('Changes the shipping amount after the setting above. Percentage 23 adds 23%; Fixed amount 2 adds 2.00 in the order currency. A negative number reduces it. Free shipping is never adjusted.', 'hyros-woo'); ?></span>
                             </div>
 
+                            <div class="hyros-ov-row hyros-ov-cogs">
+                                <label for="hyros-ov-cogs-tax"><?php esc_html_e('Cost of goods tax', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls">
+                                    <select id="hyros-ov-cogs-tax">
+                                        <option value="as_stored" <?php selected($order_values['cogs_tax'], 'as_stored'); ?>><?php esc_html_e('Send as stored', 'hyros-woo'); ?></option>
+                                        <option value="remove_tax" <?php selected($order_values['cogs_tax'], 'remove_tax'); ?>><?php esc_html_e('Stored cost includes tax — send it without tax', 'hyros-woo'); ?></option>
+                                        <option value="add_tax" <?php selected($order_values['cogs_tax'], 'add_tax'); ?>><?php esc_html_e('Stored cost excludes tax — send it with tax', 'hyros-woo'); ?></option>
+                                    </select>
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('Only used while "Send Cost of Goods" is on. The tax rate is the one each order line was charged, so a line without tax is sent as stored.', 'hyros-woo'); ?></span>
+                            </div>
+
+                            <div class="hyros-ov-row hyros-ov-cogs">
+                                <label for="hyros-ov-cogs-adjust-type"><?php esc_html_e('Cost of goods adjustment', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls hyros-ov-adjust">
+                                    <select id="hyros-ov-cogs-adjust-type" class="hyros-ov-adjust-type">
+                                        <?php foreach ($ov_adjust_types as $ov_type => $ov_label): ?>
+                                            <option value="<?php echo esc_attr($ov_type); ?>" <?php selected($order_values['cogs_adjust']['type'], $ov_type); ?>><?php echo esc_html($ov_label); ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <input type="number" step="any" id="hyros-ov-cogs-adjust-value" class="hyros-ov-adjust-value"
+                                           value="<?php echo esc_attr($ov_number($order_values['cogs_adjust']['value'])); ?>"
+                                           aria-label="<?php esc_attr_e('Cost of goods adjustment value', 'hyros-woo'); ?>" />
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('Changes the cost of each unit after the tax setting above. A fixed amount is per unit.', 'hyros-woo'); ?></span>
+                            </div>
+
                         </div>
                     </div>
 

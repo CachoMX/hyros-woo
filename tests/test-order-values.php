@@ -190,4 +190,43 @@ check('payload shippingCost with +23% is 13.9851', 13.9851, $payload['shippingCo
 $payload = payload_for_example_order(['shipping_adjust' => ['type' => 'percent', 'value' => -100]]);
 check('-100% sends no shippingCost', false, array_key_exists('shippingCost', $payload));
 
+// ------------------------- cost of goods
+
+/** Four decimals as text: these amounts are specified to the last digit. */
+function d4(float $amount): string { return number_format($amount, 4, '.', ''); }
+
+echo "\nCost of goods: 10.15 stored, line total 76.01, line tax 17.48\n";
+
+$net_cost   = new Hyros_Order_Values(['cogs_tax' => 'remove_tax']);
+$gross_cost = new Hyros_Order_Values(['cogs_tax' => 'add_tax']);
+
+check('"Send as stored" sends 10.15', '10.1500', d4($unchanged->cost_of_goods(10.15, 76.01, 17.48)));
+check('stored cost includes tax: sent without it, 8.2522', '8.2522', d4($net_cost->cost_of_goods(10.15, 76.01, 17.48)));
+check('stored cost excludes tax: sent with it, 12.4842', '12.4842', d4($gross_cost->cost_of_goods(10.15, 76.01, 17.48)));
+check('a line that carried no tax is sent as stored', ['10.1500', '10.1500'],
+    [d4($net_cost->cost_of_goods(10.15, 76.01, 0.0)), d4($gross_cost->cost_of_goods(10.15, 76.01, 0.0))]);
+check('a free line (total 0) is sent as stored', '10.1500', d4($net_cost->cost_of_goods(10.15, 0.0, 0.0)));
+check('no stored cost, nothing to send', 0.0, $net_cost->cost_of_goods(0.0, 76.01, 17.48));
+
+echo "\nCost of goods adjustment\n";
+
+$cost_plus_10 = new Hyros_Order_Values(['cogs_adjust' => ['type' => 'percent', 'value' => 10]]);
+$net_plus_10  = new Hyros_Order_Values(['cogs_tax' => 'remove_tax', 'cogs_adjust' => ['type' => 'percent', 'value' => 10]]);
+$cost_minus   = new Hyros_Order_Values(['cogs_adjust' => ['type' => 'fixed', 'value' => -20]]);
+
+check('+10% on 10.15 is 11.165', '11.1650', d4($cost_plus_10->cost_of_goods(10.15, 76.01, 17.48)));
+check('the adjustment applies after the tax handling: 8.2522 + 10%', '9.0775', d4($net_plus_10->cost_of_goods(10.15, 76.01, 17.48)));
+check('a fixed reduction larger than the cost never goes negative', 0.0, $cost_minus->cost_of_goods(10.15, 76.01, 17.48));
+
+echo "\nCost of goods in the payload\n";
+
+$payload = payload_for_example_order(['cogs_tax' => 'remove_tax'], SEND_COGS);
+check('costOfGoods is sent without tax', '8.2522', d4((float) ($payload['items'][0]['costOfGoods'] ?? 0)));
+
+$payload = payload_for_example_order(['cogs_tax' => 'remove_tax']);
+check('with "Send COGS" off no costOfGoods is sent', false, array_key_exists('costOfGoods', $payload['items'][0] ?? []));
+
+$payload = payload_for_example_order(['cogs_adjust' => ['type' => 'fixed', 'value' => -20]], SEND_COGS);
+check('a cost adjusted down to 0 is not sent', false, array_key_exists('costOfGoods', $payload['items'][0] ?? []));
+
 finish();
