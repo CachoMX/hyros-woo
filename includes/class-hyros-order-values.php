@@ -101,11 +101,32 @@ class Hyros_Order_Values {
      * figure is the store's call.
      */
     public function shipping_cost(float $shipping_net, float $shipping_tax): float {
-        if ('exclude' === $this->settings['shipping_tax']) {
+        $adjustment = $this->settings['shipping_adjust'];
+        if ('exclude' === $this->settings['shipping_tax'] && 'none' === $adjustment['type']) {
             // Untouched, exactly as 1.2.x sent it.
             return max(0.0, $shipping_net);
         }
-        return max(0.0, round($shipping_net + $shipping_tax, 4));
+
+        $amount = 'in_shipping' === $this->settings['shipping_tax'] ? $shipping_net + $shipping_tax : $shipping_net;
+        if ($amount <= 0) {
+            return 0.0; // Free shipping stays free: no adjustment on nothing.
+        }
+        return max(0.0, round(self::adjust($amount, $adjustment), 4));
+    }
+
+    /**
+     * Apply a percentage or fixed-amount adjustment.
+     *
+     * @param array{type: string, value: float} $adjustment
+     */
+    private static function adjust(float $amount, array $adjustment): float {
+        if ('percent' === $adjustment['type']) {
+            return $amount * (1 + $adjustment['value'] / 100);
+        }
+        if ('fixed' === $adjustment['type']) {
+            return $amount + $adjustment['value'];
+        }
+        return $amount;
     }
 
     /**

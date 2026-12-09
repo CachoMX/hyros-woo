@@ -42,7 +42,7 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 - [ ] Default payload regression still green.
 - [ ] Review with the human: is this enough to send the client a beta build?
 
-- [ ] **Task 3: Shipping adjustment (percentage or fixed amount)**
+- [x] **Task 3: Shipping adjustment (percentage or fixed amount)**
   - Description: `shipping_adjust` type and value in the model and UI; applied after the shipping-tax mode. The value input is hidden while the type is `None`.
   - Acceptance:
     - [ ] +23% on 11.37 sends 13.9851; fixed +2.00 sends 13.37; −100% sends no `shippingCost`.

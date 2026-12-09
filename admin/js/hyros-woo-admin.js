@@ -207,12 +207,32 @@
        Order values — amounts sent with each order
        ------------------------------------------------------------------ */
 
+    // An adjustment is a type (none / percent / fixed) and a value.
+    function readAdjustment(name) {
+        return {
+            type:  $('#hyros-ov-' + name + '-adjust-type').val(),
+            value: $('#hyros-ov-' + name + '-adjust-value').val()
+        };
+    }
+
     // Shape of the hyros_woo_order_values option; the server validates every value.
     function collectOrderValues() {
         return {
-            shipping_tax: $('#hyros-ov-shipping-tax').val()
+            shipping_tax:    $('#hyros-ov-shipping-tax').val(),
+            shipping_adjust: readAdjustment('shipping')
         };
     }
+
+    // The value input only means something once a type is chosen.
+    function syncAdjustmentInputs() {
+        $('.hyros-ov-adjust').each(function () {
+            var $group = $(this);
+            $group.find('.hyros-ov-adjust-value').toggle($group.find('.hyros-ov-adjust-type').val() !== 'none');
+        });
+    }
+
+    $(document).on('change', '.hyros-ov-adjust-type', syncAdjustmentInputs);
+    syncAdjustmentInputs();
 
     /* ------------------------------------------------------------------
        Save Settings button
