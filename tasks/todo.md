@@ -139,7 +139,7 @@ Plan: [plan.md](plan.md), addendum. Spec: [SPEC.md](../SPEC.md), addendum. Same 
 
 ## Phase 4 — Carrier cost
 
-- [ ] **Task 10: Setting `free_shipping_cost` and its calculation**
+- [x] **Task 10: Setting `free_shipping_cost` and its calculation**
   - Description: the option gains the key `free_shipping_cost` (default 0); `Hyros_Order_Values::free_shipping_cost(float $shipping_charged, bool $ships_by_carrier)` returns the amount for a carrier-shipped order charged no shipping, otherwise 0.
   - Acceptance:
     - [ ] `sanitize()` returns 0 for a missing key, a negative or a non-numeric value, accepts a decimal comma, and caps the amount at 1000000; `defaults()` includes the key and `is_default()` is still true for a 1.3.0 option.
