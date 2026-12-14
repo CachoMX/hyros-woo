@@ -150,7 +150,7 @@ Plan: [plan.md](plan.md), addendum. Spec: [SPEC.md](../SPEC.md), addendum. Same 
   - Files: `includes/class-hyros-order-values.php`, `tests/test-order-values.php`
   - Scope: S
 
-- [ ] **Task 11: Free-shipping orders send the amount in `hardCost`, and the log says so**
+- [x] **Task 11: Free-shipping orders send the amount in `hardCost`, and the log says so**
   - Description: `send_sale()` works out whether the order ships by a carrier (a shipping line that is not `local_pickup` or `pickup_location`), adds `free_shipping_cost()` to the processing cost and sends the sum as `hardCost`. `describe()` names the amount on the orders it was added to. `tests/fakes.php` gets `WC_Order::get_shipping_methods()` and a shipping line with `get_method_id()`.
   - Acceptance:
     - [ ] Amount 8.50, `free_shipping` line, shipping total 0: `hardCost` 8.5 and no `shippingCost`; with processing cost 1.5% + 1.00 on a 120.00 total: `hardCost` 11.3; a fully discounted order that ships: `hardCost` 8.5.

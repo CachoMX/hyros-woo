@@ -194,9 +194,10 @@ class Hyros_Order_Values {
      * The non-default options, in words, for a sale's activity-log entry.
      * Empty when nothing differs from the defaults.
      *
-     * @param bool $cogs_sent Whether cost of goods is sent at all ("Send COGS").
+     * @param bool  $cogs_sent          Whether cost of goods is sent at all ("Send COGS").
+     * @param float $free_shipping_cost The free-shipping cost added to this order; 0 for an order that got none.
      */
-    public function describe(bool $cogs_sent): string {
+    public function describe(bool $cogs_sent, float $free_shipping_cost = 0.0): string {
         $parts = [];
 
         if ('in_shipping' === $this->settings['shipping_tax']) {
@@ -225,6 +226,11 @@ class Hyros_Order_Values {
                 self::plain($this->settings['processing_percent']),
                 self::plain($this->settings['processing_fixed'])
             );
+        }
+
+        // Unlike the options above, this one applies to some orders only.
+        if ($free_shipping_cost > 0) {
+            $parts[] = 'free-shipping cost ' . self::plain($free_shipping_cost);
         }
 
         return empty($parts) ? '' : 'Order values: ' . implode('; ', $parts);
