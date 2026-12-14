@@ -1,6 +1,7 @@
 # Spec: Order values — let a store choose what HyrosWoo sends for shipping, taxes and costs
 
 Status: implemented in 1.3.0 (tasks 1-8 of `tasks/todo.md`). Not yet checked on a live store (task 9).
+The addendum at the end, **Carrier cost on free-shipping orders (1.4.0)**, is proposed and not implemented (tasks 10-14).
 
 ## Objective
 
@@ -202,3 +203,142 @@ Test orders on a throwaway lead, read back with `GET /sales` and deleted afterwa
 1. **Is the client's stored cost of goods really gross?** 10.15 on a 76.01 net line does not settle it. Ask which cost plugin they use and whether they enter costs with VAT.
 2. **Should the default become `Included in shipping` for new installs?** It is the correct income, but it makes two stores on the same version report differently. Recommendation: keep `Not sent` and mention the setting in the changelog.
 3. **Do existing orders need correcting in Hyros?** Out of scope here; needs a decision on whether a resync is wanted at all.
+
+---
+
+# Addendum: Carrier cost on free-shipping orders (1.4.0)
+
+Status: proposed. Tech stack, commands, code style and boundaries are the ones above; this section lists only what is new.
+
+## Objective
+
+Let a store enter what it pays the carrier for an order the customer was charged no shipping for, and send that amount to Hyros as a cost of the order, so profit per order is not overstated on free-shipping orders.
+
+### Why
+
+A store offers free shipping above an order value but still pays the carrier for those parcels. It wants Hyros to show the full amount and the net profit per order.
+
+What Hyros does with shipping today (see "Verified against the live API"): the `shippingCost` a customer pays is added to the sale's income **and** to the sale's hard cost, so it passes through and leaves profit unchanged. An order with free shipping has neither, so its profit is too high by whatever the carrier charged the store. Shipping the customer pays needs no change; only the free-shipping order is wrong.
+
+### Users
+
+- **Store admin:** enters one amount.
+- **Hyros support:** sees in the order's activity log that the amount was added to that order.
+
+### What we are building
+
+One more control in **Order values**:
+
+5. **Shipping cost on free-shipping orders** — a fixed amount per order, default 0 (nothing sent). When an order is shipped by a carrier and the customer was charged 0 for shipping, the amount is added to the order-level `hardCost`.
+
+### Rules
+
+- **The default changes nothing.** With the amount at 0, the payload is identical to 1.3.0 for every order.
+- The amount applies when both are true:
+  - the customer was charged no shipping: `WC_Order::get_shipping_total()` is 0;
+  - the order is shipped by a carrier: it has at least one shipping line whose method is not WooCommerce's own local pickup (`local_pickup`, `pickup_location`).
+- It does not apply to an order with no shipping line (virtual or downloadable products), to local pickup, or to an order whose customer paid any shipping.
+- Third-party pickup methods (parcel lockers, pickup points) are carrier shipments the store pays for, so the amount applies to them.
+- The amount is added to the payment-processing cost in the same `hardCost` field. It applies even when the order total is 0 (a fully discounted order still costs the store the parcel).
+- `shippingCost` is not sent for these orders, as today. The customer paid no shipping, so it is not income.
+- The shipping adjustment (control 2) still does nothing on free shipping. It changes income; this control adds a cost.
+- One amount per store, in the order's currency. Rounded to 4 decimals; never negative; capped like the other fixed amounts.
+- The activity-log entry of a sale names the amount only when it was added to that order.
+- Refunds are unchanged.
+
+### Worked example (amount set to 8.50)
+
+| Order | Shipping charged | Shipping line | `hardCost` sent |
+|---|---|---|---|
+| Free shipping above the threshold, no processing cost set | 0 | `free_shipping` | 8.5 |
+| The same, total 120.00, processing cost 1.5% + 1.00 | 0 | `free_shipping` | 11.3 (2.8 + 8.5) |
+| Paid shipping 11.37 | 11.37 | `flat_rate` | processing cost only |
+| Local pickup | 0 | `local_pickup` | processing cost only |
+| Downloadable products | 0 | none | processing cost only |
+
+### Why `hardCost` and not cost of goods
+
+Both `items[].costOfGoods` and the order-level `hardCost` end up in the same hard-cost figure of the sale in Hyros. `hardCost` is sent once per order, works with "Send COGS" off, and leaves each product's cost of goods as the store entered it. Putting the carrier cost into a product's cost of goods would need a rule for which line carries it and would change that product's reported cost.
+
+### Without a release
+
+1.3.0 already has the `hyros_woo_order_payload` filter. A snippet on the store that adds the amount to `$payload['hardCost']` under the two conditions above does the same today. The setting is preferred: nothing to maintain in the store's theme, the amount is visible and editable in wp-admin, and the activity log records it.
+
+### Out of scope
+
+- A different amount per country, shipping zone, shipping method or weight. The filter covers it; a rule table needs its own spec.
+- A carrier cost on orders where the customer paid shipping (the store's real cost differing from what it charged).
+- Correcting orders already in Hyros.
+- Converting the amount between currencies on multi-currency stores.
+
+## Project structure (changes)
+
+```
+includes/class-hyros-order-values.php   new setting 'free_shipping_cost'; free_shipping_cost(); describe() names it
+includes/class-hyros-tracker.php        send_sale() adds it to hardCost; ships_by_carrier() reads the shipping lines
+admin/views/settings-page.php           one more row in "Order values"
+admin/js/hyros-woo-admin.js             collects the new field
+tests/fakes.php                         WC_Order::get_shipping_methods(), a shipping line with get_method_id()
+tests/test-order-values.php             setting, calculation, payload and log cases
+HyrosWoo-Documentation.md, readme.txt, hyros-woo.php   docs, changelog, version 1.4.0
+```
+
+The option gains one key; a 1.3.0 option without it is read as 0:
+
+```php
+'free_shipping_cost' => 0.0,   // fixed amount per order, 0 … 1000000
+```
+
+```php
+/**
+ * What the store pays the carrier for an order it shipped without charging
+ * the customer for shipping. Zero for every other order.
+ */
+public function free_shipping_cost(float $shipping_charged, bool $ships_by_carrier): float {
+    if (!$ships_by_carrier || $shipping_charged > 0) {
+        return 0.0;
+    }
+    return $this->settings['free_shipping_cost'];
+}
+```
+
+Whether the order ships by a carrier is read from the `WC_Order` in `send_sale()` and passed in as a boolean, so the model stays free of WooCommerce objects.
+
+## Testing strategy (additions)
+
+- `tests/test-order-values.php`, unit: the setting sanitises (negative, non-numeric, decimal comma, above the cap); `free_shipping_cost()` for free and paid shipping, carrier and no carrier.
+- The same file, payload: one case per row of the worked example, a fully discounted order that ships, and the default (amount 0) regression.
+- Log: the entry names the amount on an order it was added to and not on any other.
+- Manual, on a store: one free-shipping order, one paid-shipping order and one local-pickup order; compare the hard cost and profit Hyros shows.
+
+## Boundaries (additions)
+
+- **Ask first:** placing test orders on a store connected to a client's production Hyros account.
+- **Never:** send the amount as `shippingCost` (it would count as income the store never received).
+
+## Success criteria
+
+1. With `free_shipping_cost` at 0 or missing from the option, every existing payload test passes unchanged.
+2. Amount 8.50, an order with a `free_shipping` line and shipping total 0: `hardCost` is 8.5 and there is no `shippingCost` key.
+3. The same order with processing cost 1.5% + 1.00 on a 120.00 total: `hardCost` is 11.3.
+4. Paid shipping, local pickup (`local_pickup` and `pickup_location`) and an order with no shipping line send no carrier cost.
+5. A fully discounted order (total 0) that ships with free shipping sends `hardCost` 8.5.
+6. Posting a negative or non-numeric amount saves 0; an amount above the cap saves the cap.
+7. The settings page shows the field, saves it and shows the saved value after reload.
+8. The activity-log entry reads `Order values: free-shipping cost 8.5` on an order the amount was added to, and does not mention it on other orders.
+9. On a real free-shipping order, the sale's hard cost in Hyros is higher by the amount and its income is unchanged.
+10. All harnesses pass in CI on PHP 8.3 and the plugin lints on PHP 7.4.
+
+## Assumptions
+
+1. One fixed amount per order is what the store asked for; it is not derived from weight, destination or carrier.
+2. "Zero shipping" means the customer was charged 0, whatever the reason (free-shipping method, a flat rate of 0, a coupon).
+3. Hyros subtracts a sale's hard cost from its profit, as it does with the shipping, taxes and cost of goods already stored there.
+4. The store types the amount on the tax basis it reports costs on; no tax handling is applied to it.
+
+## Open questions
+
+1. **One amount for every free-shipping order, or does it vary by country or carrier?** Recommendation: ship one amount; use the filter if it varies.
+2. **Is `hardCost` acceptable, or must the number appear as cost of goods?** On the call it was described as a cost-of-goods value. Both reach the same hard-cost total in Hyros; recommendation: `hardCost`.
+3. **How does Hyros split an order-level `hardCost` across the sales of an order with several products?** Verified only with one product. The order's total cost should be the same either way; confirm on the first real order or with a test order.
+4. **Which Hyros report does the store read profit from?** Needed to confirm assumption 3 on a real order.

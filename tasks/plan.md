@@ -86,3 +86,71 @@ Carried from the spec; the first three block specific tasks.
 4. Is the client's stored cost of goods really gross, and which cost plugin writes it? Informs what the client is told to select in Task 9.
 5. Should new installs default to `Included in shipping`? Recommendation: no.
 6. Is a resync of existing orders wanted? Out of scope here.
+
+---
+
+# Addendum: Carrier cost on free-shipping orders (HyrosWoo 1.4.0)
+
+Spec: [SPEC.md](../SPEC.md), section "Addendum: Carrier cost on free-shipping orders (1.4.0)". Tasks 10-14 in [todo.md](todo.md). Task 9 of the 1.3.0 plan stays open and is independent of this work.
+
+## Overview
+
+Add one amount to **Order values**: what the store pays the carrier for an order the customer was charged no shipping for. `send_sale()` adds it to the order-level `hardCost` on those orders only. With the amount at 0 nothing changes for any store.
+
+## Architecture decisions
+
+- **The amount goes into `hardCost`, next to the payment-processing cost.** Hyros keeps `hardCost` out of income and stores it in the sale's hard cost (verified for 1.3.0). No new payload field and no new Hyros behaviour to verify beyond the split across several sales.
+- **The model stays free of WooCommerce objects.** `Hyros_Order_Values::free_shipping_cost(float $shipping_charged, bool $ships_by_carrier)` returns the amount or 0. `send_sale()` works out the boolean from the order's shipping lines in a small private helper and passes it in.
+- **"Shipped by a carrier" = at least one shipping line that is not `local_pickup` or `pickup_location`.** No shipping line means nothing was shipped. Third-party pickup-point methods count as carrier shipments.
+- **`hard_cost()` is not changed.** It returns 0 for an unpaid order; the carrier cost must still apply to a fully discounted order that ships, so the two are summed in `send_sale()`.
+- **The same option and the same save path.** `hyros_woo_order_values` gains the key `free_shipping_cost`; `sanitize()` fills it with 0 when a 1.3.0 option lacks it, so there is no migration and `uninstall.php` needs no change.
+- **The log names the amount per order, not per setting.** `describe()` gets the amount that was added to this order and mentions it only when it is above 0, so support can tell which orders carried it.
+
+## Dependency graph
+
+```
+Task 10  Model: setting 'free_shipping_cost' + free_shipping_cost()
+   │
+   ├── Task 11  send_sale(): carrier detection, amount added to hardCost, log entry
+   │
+   └── Task 12  Settings page field (view + JS; save already goes through sanitize())
+                    │
+Task 13  Docs, changelog, version 1.4.0, zip          (after 11 and 12)
+Task 14  Check on a store, then client rollout         (after 13; needs a go-ahead)
+```
+
+Tasks 11 and 12 do not depend on each other. Task 11 comes first because it holds the behaviour; until Task 12 the setting can only be set through the option.
+
+## Phases
+
+### Phase 4 — Carrier cost
+- Task 10: setting and calculation
+- Task 11: payload and log
+- Checkpoint D: behaviour complete and green in CI
+- Task 12: settings field
+
+### Phase 5 — Release
+- Task 13: docs, changelog, version, zip
+- Task 14: store check and rollout
+- Checkpoint E: complete
+
+## Risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| The amount is added to orders that were not shipped (virtual products, local pickup) | High: costs invented on those orders | Two conditions, each with its own test: a shipping line exists, and it is not a local-pickup method. |
+| A store's pickup method has a third-party id and is treated as a carrier shipment | Medium | Documented; the `hyros_woo_order_payload` filter can remove the cost. Open question 1 asks the store what methods it uses. |
+| The default drifts and stores that set nothing start sending `hardCost` | High | The existing default-payload regression runs unchanged; one more assertion with the key missing from the option. |
+| Hyros splits an order-level `hardCost` across several sales in an unexpected way | Low: the order's total cost is the same | Task 14 reads the sales of a real multi-product order back. |
+| Hyros does not subtract hard cost in the report the store reads | Medium: the feature would not show where the store looks | Task 14 checks the profit figure in that report; open question 4. |
+| No local PHP on the authoring machine | Medium: slower feedback | Work on a branch with a pull request; CI runs the harnesses on every push. |
+| Test orders written to a client's production account | High | Ask first (spec boundary). Task 14 names what it needs. |
+
+## Open questions
+
+Carried from the addendum. None blocks Tasks 10-13.
+
+1. One amount for every free-shipping order, or does it vary by country or carrier? Changes the scope if it varies.
+2. Is `hardCost` acceptable, or must the number appear as cost of goods? Changes Task 11 only.
+3. How does Hyros split an order-level `hardCost` across several sales? Answered in Task 14.
+4. Which Hyros report does the store read profit from? Needed for Task 14.

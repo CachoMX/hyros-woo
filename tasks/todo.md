@@ -130,3 +130,78 @@ Test command for every task: `for t in tests/test-*.php; do php "$t" || exit 1; 
 - [ ] All ten success criteria in SPEC.md are met.
 - [ ] CI green on the release commit.
 - [ ] Human sign-off on the release and on the client message.
+
+---
+
+# Tasks: Carrier cost on free-shipping orders (HyrosWoo 1.4.0)
+
+Plan: [plan.md](plan.md), addendum. Spec: [SPEC.md](../SPEC.md), addendum. Same test and lint commands as above. Work happens on a branch with a pull request so CI runs the harnesses.
+
+## Phase 4 — Carrier cost
+
+- [ ] **Task 10: Setting `free_shipping_cost` and its calculation**
+  - Description: the option gains the key `free_shipping_cost` (default 0); `Hyros_Order_Values::free_shipping_cost(float $shipping_charged, bool $ships_by_carrier)` returns the amount for a carrier-shipped order charged no shipping, otherwise 0.
+  - Acceptance:
+    - [ ] `sanitize()` returns 0 for a missing key, a negative or a non-numeric value, accepts a decimal comma, and caps the amount at 1000000; `defaults()` includes the key and `is_default()` is still true for a 1.3.0 option.
+    - [ ] With the amount at 8.50: 8.5 for shipping charged 0 and shipped by a carrier; 0 when shipping was charged; 0 when not shipped by a carrier.
+    - [ ] With the amount at 0 the method returns 0 in every case.
+  - Verify: `php tests/test-order-values.php` (new cases fail before the code exists); CI green.
+  - Dependencies: none.
+  - Files: `includes/class-hyros-order-values.php`, `tests/test-order-values.php`
+  - Scope: S
+
+- [ ] **Task 11: Free-shipping orders send the amount in `hardCost`, and the log says so**
+  - Description: `send_sale()` works out whether the order ships by a carrier (a shipping line that is not `local_pickup` or `pickup_location`), adds `free_shipping_cost()` to the processing cost and sends the sum as `hardCost`. `describe()` names the amount on the orders it was added to. `tests/fakes.php` gets `WC_Order::get_shipping_methods()` and a shipping line with `get_method_id()`.
+  - Acceptance:
+    - [ ] Amount 8.50, `free_shipping` line, shipping total 0: `hardCost` 8.5 and no `shippingCost`; with processing cost 1.5% + 1.00 on a 120.00 total: `hardCost` 11.3; a fully discounted order that ships: `hardCost` 8.5.
+    - [ ] Paid shipping, `local_pickup`, `pickup_location` and an order with no shipping line send no carrier cost; with the amount at 0 every existing payload assertion passes unchanged.
+    - [ ] The log detail is `Order values: free-shipping cost 8.5` on an order the amount was added to and does not mention it on any other.
+  - Verify: `php tests/test-order-values.php` and `php tests/test-sale-payload.php`; CI green.
+  - Dependencies: Task 10.
+  - Files: `includes/class-hyros-tracker.php`, `includes/class-hyros-order-values.php`, `tests/fakes.php`, `tests/test-order-values.php`
+  - Scope: M
+
+### Checkpoint D — after Tasks 10-11
+- [ ] All harnesses pass in CI; plugin lints on PHP 7.4.
+- [ ] Default payload regression still green.
+- [ ] Review with the human: answers to open questions 1 and 2 before the field is added.
+
+- [ ] **Task 12: "Shipping cost on free-shipping orders" field in Order values**
+  - Description: one row in the **Order values** block with a number input and help text that says when the amount is added and that Hyros counts it as a cost, not income; the admin script posts it with the other order values.
+  - Acceptance:
+    - [ ] The field shows the saved amount, saves a new one and shows it after reload; an empty field saves 0.
+    - [ ] A negative amount typed into the field is saved as 0 (server-side, through `sanitize()`).
+    - [ ] The help text names the two conditions and the local-pickup exception.
+  - Verify: manual on a WordPress install: save, reload, check the stored option; harnesses still pass.
+  - Dependencies: Task 10.
+  - Files: `admin/views/settings-page.php`, `admin/js/hyros-woo-admin.js`
+  - Scope: S
+
+## Phase 5 — Release
+
+- [ ] **Task 13: Docs, changelog, version 1.4.0**
+  - Description: document the control, its rules and the worked example; add the option key to the option reference; changelog entry; bump the version.
+  - Acceptance:
+    - [ ] `HyrosWoo-Documentation.md` describes the control in the "Order values" section, with the table of which orders get the amount.
+    - [ ] `readme.txt` changelog and stable tag say 1.4.0; `hyros-woo.php` version matches.
+    - [ ] `bash build.sh` produces `dist/hyros-woo-1.4.0.zip` with forward-slash entries under one `hyros-woo/` folder.
+  - Verify: the zip installs and activates on a WordPress install.
+  - Dependencies: Tasks 11, 12.
+  - Files: `HyrosWoo-Documentation.md`, `readme.txt`, `hyros-woo.php`
+  - Scope: S
+
+- [ ] **Task 14: Check on a store, then client rollout**
+  - Description: with the amount set, place a free-shipping order with two products, a paid-shipping order and a local-pickup order; read the sales back from Hyros. Then give the store the build and the amount to enter.
+  - Acceptance:
+    - [ ] The free-shipping order's hard cost in Hyros is higher by the amount (summed over its sales) and its income is unchanged; the other two orders carry no carrier cost.
+    - [ ] The profit figure in the report the store uses reflects the cost.
+    - [ ] Instructions for the store written: where the field is, what to enter, that existing orders do not change.
+  - Verify: `GET /sales` output or screenshots for the three orders.
+  - Dependencies: Task 13; a go-ahead for test orders if the store is connected to a client's production Hyros account.
+  - Files: none
+  - Scope: S
+
+### Checkpoint E — complete
+- [ ] All ten success criteria of the addendum are met.
+- [ ] CI green on the release commit.
+- [ ] Human sign-off on the release and on the message to the store.
