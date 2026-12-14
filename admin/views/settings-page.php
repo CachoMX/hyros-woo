@@ -385,6 +385,16 @@ $logo_url = HYROS_WOO_PLUGIN_URL . 'admin/images/hyros-logo.svg';
                                 <span class="hyros-toggle-hint"><?php esc_html_e('What your payment provider charges, for example 2.9% plus 0.30. Hyros does not count it as income; it is added to the hard costs of the sale, next to taxes, shipping and cost of goods. Leave both empty to send nothing.', 'hyros-woo'); ?></span>
                             </div>
 
+                            <div class="hyros-ov-row">
+                                <label for="hyros-ov-free-shipping-cost"><?php esc_html_e('Shipping cost on free-shipping orders', 'hyros-woo'); ?></label>
+                                <div class="hyros-ov-controls">
+                                    <input type="number" step="any" min="0" id="hyros-ov-free-shipping-cost"
+                                           value="<?php echo esc_attr($ov_number($order_values['free_shipping_cost'])); ?>" placeholder="0" />
+                                    <span><?php esc_html_e('per order', 'hyros-woo'); ?></span>
+                                </div>
+                                <span class="hyros-toggle-hint"><?php esc_html_e('What you pay the carrier for an order the customer was charged no shipping for. It is added to the hard costs of every order that is shipped with a shipping charge of 0; Hyros does not count it as income. Orders with paid shipping, local pickup or nothing to ship do not get it. Leave empty to send nothing.', 'hyros-woo'); ?></span>
+                            </div>
+
                         </div>
                     </div>
 

@@ -30,6 +30,7 @@ $valid = [
     'cogs_adjust'        => ['type' => 'fixed', 'value' => -0.5],
     'processing_percent' => 1.5,
     'processing_fixed'   => 1.0,
+    'free_shipping_cost' => 8.5,
 ];
 check('sanitize() returns them unchanged', $valid, Hyros_Order_Values::sanitize($valid));
 check('and they are not the defaults', false, (new Hyros_Order_Values($valid))->is_default());
@@ -73,6 +74,33 @@ check('a processing percentage above 100 is clamped', 100.0,
 check('an infinite number is clamped', 1000.0,
     Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'percent', 'value' => '1e999']])['shipping_adjust']['value']);
 
+// ------------------------- shipping cost on free-shipping orders: the setting
+
+echo "\nShipping cost on free-shipping orders — the setting\n";
+
+$stored_by_130 = $defaults;
+unset($stored_by_130['free_shipping_cost']);
+
+check('the default is 0', true, array_key_exists('free_shipping_cost', $defaults) && 0.0 === $defaults['free_shipping_cost']);
+check('an option stored by 1.3.0, without the key, is still the defaults', true, (new Hyros_Order_Values($stored_by_130))->is_default());
+
+$amount_saved = fn($posted) => Hyros_Order_Values::sanitize(['free_shipping_cost' => $posted])['free_shipping_cost'] ?? 'missing';
+
+check('a posted amount is kept', 8.5, $amount_saved('8.50'));
+check('a decimal comma is accepted', 8.5, $amount_saved('8,50'));
+check('a negative amount is saved as 0', 0.0, $amount_saved(-3));
+check('a non-numeric amount is saved as 0', 0.0, $amount_saved('abc'));
+check('an absurd amount is capped', 1000000.0, $amount_saved('5000000'));
+
+echo "\nShipping cost on free-shipping orders — which orders get it (8.50 set)\n";
+
+$carrier_paid = new Hyros_Order_Values(['free_shipping_cost' => 8.5]);
+
+check('charged no shipping, shipped by a carrier: 8.5', 8.5, $carrier_paid->free_shipping_cost(0.0, true));
+check('the customer paid shipping: nothing', 0.0, $carrier_paid->free_shipping_cost(11.37, true));
+check('not shipped by a carrier: nothing', 0.0, $carrier_paid->free_shipping_cost(0.0, false));
+check('no amount set: nothing', 0.0, (new Hyros_Order_Values())->free_shipping_cost(0.0, true));
+
 // ------------------------- payload: the example order
 
 /**
@@ -91,15 +119,43 @@ function payload_for_example_order(array $order_values = [], array $options = []
     $order                 = new WC_Order(7001, [11 => $item], 107.48);
     [$order->shipping_total, $order->shipping_tax] = $shipping;
 
-    $GLOBALS['order_registry'] = [7001 => $order];
+    return tracked_payload($order, $order_values, $options);
+}
+
+/**
+ * Track an order with the given settings stored.
+ *
+ * @return array The POST /orders payload send_sale() built.
+ */
+function tracked_payload(WC_Order $order, array $order_values = [], array $options = []): array {
+    $GLOBALS['order_registry'] = [$order->get_id() => $order];
     reset_options($options + ($order_values ? [Hyros_Order_Values::OPTION => $order_values] : []));
     Hyros_Logger::$entries = [];
     Hyros_API::reset();
 
-    Hyros_Tracker::handle_sale(7001);
+    Hyros_Tracker::handle_sale($order->get_id());
 
     $calls = Hyros_API::calls_to('send_order');
     return $calls[0][1] ?? [];
+}
+
+/**
+ * A 120.00 order with no tax, for the shipping cost of free-shipping orders.
+ *
+ * @param array    $order_values     Stored "Order values" option.
+ * @param string[] $shipping_methods Method id of each shipping line; empty for an order with nothing to ship.
+ * @param float    $shipping_charged What the customer paid for shipping.
+ * @param float    $paid             Order total; 0 for a fully discounted order.
+ * @return array The POST /orders payload send_sale() built.
+ */
+function payload_for_shipped_order(array $order_values, array $shipping_methods, float $shipping_charged = 0.0, float $paid = 120.0): array {
+    $item  = new WC_Order_Item_Product('Silver Bracelet', 1, 120.0, $paid, 0.0, 900);
+    $order = new WC_Order(7002, [12 => $item], $paid + $shipping_charged);
+
+    $order->shipping_total = $shipping_charged;
+    $order->shipping_lines = array_map(fn(string $method_id) => new WC_Order_Item_Shipping($method_id), $shipping_methods);
+
+    return tracked_payload($order, $order_values);
 }
 
 const SEND_COGS = ['hyros_woo_send_cogs' => 'yes'];
@@ -249,6 +305,53 @@ check('income fields are untouched', [11.37, 89.42], [$payload['shippingCost'] ?
 $payload = payload_for_example_order(['shipping_tax' => 'in_shipping']);
 check('no hardCost key when both are 0', false, array_key_exists('hardCost', $payload));
 
+// ------------------------- shipping cost on free-shipping orders: the payload
+
+echo "\nShipping cost on free-shipping orders (8.50 set) — orders that get it\n";
+
+$carrier = ['free_shipping_cost' => 8.5];
+
+$payload = payload_for_shipped_order($carrier, ['free_shipping']);
+check('free shipping by a carrier: hardCost 8.5', '8.5000', d4((float) ($payload['hardCost'] ?? 0)));
+check('and no shippingCost: the customer paid none', false, array_key_exists('shippingCost', $payload));
+
+$payload = payload_for_shipped_order($carrier + $stripe_like, ['free_shipping']);
+check('added to the processing cost of a 120.00 order: 2.8 + 8.5', '11.3000', d4((float) ($payload['hardCost'] ?? 0)));
+
+$payload = payload_for_shipped_order($carrier + $stripe_like, ['free_shipping'], 0.0, 0.0);
+check('a fully discounted order still costs the parcel: 8.5', '8.5000', d4((float) ($payload['hardCost'] ?? 0)));
+
+$payload = payload_for_shipped_order($carrier, ['flat_rate']);
+check('a paid method that came out at 0 counts as free shipping', '8.5000', d4((float) ($payload['hardCost'] ?? 0)));
+
+$payload = payload_for_shipped_order($carrier, ['parcel_locker_plugin']);
+check('a third-party pickup point is a carrier shipment', '8.5000', d4((float) ($payload['hardCost'] ?? 0)));
+
+$payload = payload_for_shipped_order($carrier, ['local_pickup', 'free_shipping']);
+check('one package collected, one shipped: the amount is added once', '8.5000', d4((float) ($payload['hardCost'] ?? 0)));
+
+echo "\nShipping cost on free-shipping orders (8.50 set) — orders that do not\n";
+
+$payload = payload_for_shipped_order($carrier, ['flat_rate'], 11.37);
+check('the customer paid shipping: no hardCost', false, array_key_exists('hardCost', $payload));
+check('and the shipping is sent as before', 11.37, $payload['shippingCost'] ?? null);
+
+$payload = payload_for_shipped_order($carrier + $stripe_like, ['flat_rate'], 11.37);
+check('paid shipping with a processing cost: only the processing cost', '2.9706', d4((float) ($payload['hardCost'] ?? 0)));
+
+$payload = payload_for_shipped_order($carrier, ['local_pickup']);
+check('local pickup (classic checkout): no hardCost', false, array_key_exists('hardCost', $payload));
+
+$payload = payload_for_shipped_order($carrier, ['pickup_location']);
+check('local pickup (block checkout): no hardCost', false, array_key_exists('hardCost', $payload));
+
+$payload = payload_for_shipped_order($carrier, []);
+check('nothing to ship (no shipping line): no hardCost', false, array_key_exists('hardCost', $payload));
+
+$payload = payload_for_shipped_order([], ['free_shipping']);
+check('no amount set: a free-shipping order sends no hardCost', false, array_key_exists('hardCost', $payload));
+check('and its keys are the ones 1.3.0 sent', ['email', 'items', 'orderId', 'date', 'currency', 'firstName', 'lastName'], array_keys($payload));
+
 // ------------------------- activity log
 
 /** The detail text of the sale_tracked entry logged by the last payload_for_example_order(). */
@@ -285,6 +388,15 @@ check(
 
 payload_for_example_order(['cogs_tax' => 'remove_tax']);
 check('cost-of-goods options are not listed while no cost of goods is sent', '', sale_log_detail());
+
+payload_for_shipped_order($carrier, ['free_shipping']);
+check('the free-shipping cost is named on an order it was added to', 'Order values: free-shipping cost 8.5', sale_log_detail());
+
+payload_for_shipped_order($carrier, ['flat_rate'], 11.37);
+check('and not on an order whose customer paid shipping', '', sale_log_detail());
+
+payload_for_shipped_order($carrier + $stripe_like, ['free_shipping']);
+check('it follows the other options', 'Order values: processing cost 1.5% + 1; free-shipping cost 8.5', sale_log_detail());
 
 // ------------------------- developer filter
 

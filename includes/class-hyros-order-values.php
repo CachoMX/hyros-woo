@@ -46,7 +46,8 @@ class Hyros_Order_Values {
     }
 
     /**
-     * Settings that reproduce what HyrosWoo sent before 1.3.0.
+     * Settings that reproduce what HyrosWoo sent before 1.3.0. A stored
+     * option that lacks a key (one saved by an older version) gets its default.
      */
     public static function defaults(): array {
         return [
@@ -56,6 +57,7 @@ class Hyros_Order_Values {
             'cogs_adjust'        => ['type' => 'none', 'value' => 0.0],
             'processing_percent' => 0.0,
             'processing_fixed'   => 0.0,
+            'free_shipping_cost' => 0.0,
         ];
     }
 
@@ -77,6 +79,7 @@ class Hyros_Order_Values {
             'cogs_adjust'        => self::adjustment($raw['cogs_adjust'] ?? null),
             'processing_percent' => self::clamp(self::number($raw['processing_percent'] ?? 0), 0.0, self::PROCESSING_PERCENT_MAX),
             'processing_fixed'   => self::clamp(self::number($raw['processing_fixed'] ?? 0), 0.0, self::AMOUNT_MAX),
+            'free_shipping_cost' => self::clamp(self::number($raw['free_shipping_cost'] ?? 0), 0.0, self::AMOUNT_MAX),
         ];
     }
 
@@ -170,12 +173,31 @@ class Hyros_Order_Values {
     }
 
     /**
+     * What the store pays the carrier for an order it shipped without
+     * charging the customer for shipping. Zero for every other order.
+     *
+     * Hyros adds a shipping charge to a sale's income and to its costs, so a
+     * charge the customer paid leaves profit alone. A free-shipping order has
+     * neither, and its profit is too high by what the parcel cost the store.
+     *
+     * @param float $shipping_charged What the customer paid for shipping, excluding tax.
+     * @param bool  $ships_by_carrier False for local pickup and for orders with nothing to ship.
+     */
+    public function free_shipping_cost(float $shipping_charged, bool $ships_by_carrier): float {
+        if (!$ships_by_carrier || $shipping_charged > 0) {
+            return 0.0;
+        }
+        return $this->settings['free_shipping_cost'];
+    }
+
+    /**
      * The non-default options, in words, for a sale's activity-log entry.
      * Empty when nothing differs from the defaults.
      *
-     * @param bool $cogs_sent Whether cost of goods is sent at all ("Send COGS").
+     * @param bool  $cogs_sent          Whether cost of goods is sent at all ("Send COGS").
+     * @param float $free_shipping_cost The free-shipping cost added to this order; 0 for an order that got none.
      */
-    public function describe(bool $cogs_sent): string {
+    public function describe(bool $cogs_sent, float $free_shipping_cost = 0.0): string {
         $parts = [];
 
         if ('in_shipping' === $this->settings['shipping_tax']) {
@@ -204,6 +226,11 @@ class Hyros_Order_Values {
                 self::plain($this->settings['processing_percent']),
                 self::plain($this->settings['processing_fixed'])
             );
+        }
+
+        // Unlike the options above, this one applies to some orders only.
+        if ($free_shipping_cost > 0) {
+            $parts[] = 'free-shipping cost ' . self::plain($free_shipping_cost);
         }
 
         return empty($parts) ? '' : 'Order values: ' . implode('; ', $parts);

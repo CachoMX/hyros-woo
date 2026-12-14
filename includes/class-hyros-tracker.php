@@ -18,6 +18,9 @@ class Hyros_Tracker {
     /** Guest AJAX cooldown (seconds) for abandoned cart capture endpoint. */
     private const GUEST_CAPTURE_COOLDOWN = 300;
 
+    /** WooCommerce's collect-in-store shipping methods: classic and block checkout. */
+    private const LOCAL_PICKUP_METHODS = ['local_pickup', 'pickup_location'];
+
     /**
      * In-process re-entry guard. Prevents double-fire when $order->save()
      * triggers status-change hooks within the same PHP request.
@@ -460,7 +463,10 @@ class Hyros_Tracker {
         if ($order_taxes > 0) {
             $payload['taxes'] = $order_taxes;
         }
-        $hard_cost = $values->hard_cost((float) $order->get_total());
+        // Costs Hyros keeps out of income: payment processing, plus the parcel
+        // of an order the store shipped without charging for shipping.
+        $free_shipping_cost = $values->free_shipping_cost($shipping_net, self::ships_by_carrier($order));
+        $hard_cost          = round($values->hard_cost((float) $order->get_total()) + $free_shipping_cost, 4);
         if ($hard_cost > 0) {
             $payload['hardCost'] = $hard_cost;
         }
@@ -499,7 +505,7 @@ class Hyros_Tracker {
             $order_id,
             $result['success'] ? 'sale_tracked' : 'sale_failed',
             // On success: the non-default Order values options, empty with the defaults.
-            $result['success'] ? $values->describe($send_cogs) : $result['error'],
+            $result['success'] ? $values->describe($send_cogs, $free_shipping_cost) : $result['error'],
             $order->get_billing_email(),
             $result['success'] ? [
                 'items_summary' => $items_summary,
@@ -520,6 +526,25 @@ class Hyros_Tracker {
         }
 
         return $result;
+    }
+
+    /**
+     * Whether a carrier delivers the order, so the store pays for a parcel.
+     *
+     * False for an order with no shipping line (nothing to ship) and for one
+     * collected in store. Only WooCommerce's own local pickup counts as
+     * collection: a third-party pickup point or parcel locker is still a
+     * carrier shipment the store pays for.
+     *
+     * @param \WC_Order $order
+     */
+    private static function ships_by_carrier(\WC_Order $order): bool {
+        foreach ($order->get_shipping_methods() as $shipping_line) {
+            if (!in_array($shipping_line->get_method_id(), self::LOCAL_PICKUP_METHODS, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

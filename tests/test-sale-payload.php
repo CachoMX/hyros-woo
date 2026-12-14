@@ -77,6 +77,7 @@ class WC_Order {
     public function get_discount_total(): float { return $this->discount_total; }
     public function get_shipping_total(): float { return 0.0; }
     public function get_shipping_tax(): float { return 0.0; }
+    public function get_shipping_methods(): array { return []; }
     public function get_currency(): string { return 'USD'; }
     public function get_billing_email(): string { return 'buyer@example.com'; }
     public function get_billing_first_name(): string { return 'Test'; }
