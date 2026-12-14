@@ -102,8 +102,16 @@ class WC_Order_Item_Product {
     public function get_meta($key, $single = true) { return $this->meta[$key] ?? ''; }
 }
 
+/** A shipping line of an order. The plugin only reads which method it is. */
+class WC_Order_Item_Shipping {
+    public function __construct(private string $method_id) {}
+    public function get_method_id(): string { return $this->method_id; }
+}
+
 class WC_Order {
     public array $meta = [];
+    /** @var WC_Order_Item_Shipping[] Empty for an order with nothing to ship. */
+    public array $shipping_lines = [];
     /** @var WC_Order_Refund[] */
     public array $refunds = [];
     public float $total_refunded = 0.0;
@@ -121,6 +129,7 @@ class WC_Order {
     public function get_refunds(): array { return $this->refunds; }
     public function get_shipping_total(): float { return $this->shipping_total; }
     public function get_shipping_tax(): float { return $this->shipping_tax; }
+    public function get_shipping_methods(): array { return $this->shipping_lines; }
     public function get_currency(): string { return 'USD'; }
     public function get_billing_email(): string { return 'buyer@example.com'; }
     public function get_billing_first_name(): string { return 'Test'; }
