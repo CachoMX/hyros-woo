@@ -166,7 +166,7 @@ Plan: [plan.md](plan.md), addendum. Spec: [SPEC.md](../SPEC.md), addendum. Same 
 - [ ] Default payload regression still green.
 - [ ] Review with the human: answers to open questions 1 and 2 before the field is added.
 
-- [ ] **Task 12: "Shipping cost on free-shipping orders" field in Order values**
+- [x] **Task 12: "Shipping cost on free-shipping orders" field in Order values** (code in place; the field has not been opened in a browser yet, so the three acceptance checks below are still open)
   - Description: one row in the **Order values** block with a number input and help text that says when the amount is added and that Hyros counts it as a cost, not income; the admin script posts it with the other order values.
   - Acceptance:
     - [ ] The field shows the saved amount, saves a new one and shows it after reload; an empty field saves 0.

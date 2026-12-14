@@ -223,7 +223,8 @@
             cogs_tax:        $('#hyros-ov-cogs-tax').val(),
             cogs_adjust:     readAdjustment('cogs'),
             processing_percent: $('#hyros-ov-processing-percent').val(),
-            processing_fixed:   $('#hyros-ov-processing-fixed').val()
+            processing_fixed:   $('#hyros-ov-processing-fixed').val(),
+            free_shipping_cost: $('#hyros-ov-free-shipping-cost').val()
         };
     }
 
