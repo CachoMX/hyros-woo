@@ -30,6 +30,7 @@ $valid = [
     'cogs_adjust'        => ['type' => 'fixed', 'value' => -0.5],
     'processing_percent' => 1.5,
     'processing_fixed'   => 1.0,
+    'free_shipping_cost' => 8.5,
 ];
 check('sanitize() returns them unchanged', $valid, Hyros_Order_Values::sanitize($valid));
 check('and they are not the defaults', false, (new Hyros_Order_Values($valid))->is_default());
@@ -72,6 +73,33 @@ check('a processing percentage above 100 is clamped', 100.0,
     Hyros_Order_Values::sanitize(['processing_percent' => 400])['processing_percent']);
 check('an infinite number is clamped', 1000.0,
     Hyros_Order_Values::sanitize(['shipping_adjust' => ['type' => 'percent', 'value' => '1e999']])['shipping_adjust']['value']);
+
+// ------------------------- shipping cost on free-shipping orders: the setting
+
+echo "\nShipping cost on free-shipping orders — the setting\n";
+
+$stored_by_130 = $defaults;
+unset($stored_by_130['free_shipping_cost']);
+
+check('the default is 0', true, array_key_exists('free_shipping_cost', $defaults) && 0.0 === $defaults['free_shipping_cost']);
+check('an option stored by 1.3.0, without the key, is still the defaults', true, (new Hyros_Order_Values($stored_by_130))->is_default());
+
+$amount_saved = fn($posted) => Hyros_Order_Values::sanitize(['free_shipping_cost' => $posted])['free_shipping_cost'] ?? 'missing';
+
+check('a posted amount is kept', 8.5, $amount_saved('8.50'));
+check('a decimal comma is accepted', 8.5, $amount_saved('8,50'));
+check('a negative amount is saved as 0', 0.0, $amount_saved(-3));
+check('a non-numeric amount is saved as 0', 0.0, $amount_saved('abc'));
+check('an absurd amount is capped', 1000000.0, $amount_saved('5000000'));
+
+echo "\nShipping cost on free-shipping orders — which orders get it (8.50 set)\n";
+
+$carrier_paid = new Hyros_Order_Values(['free_shipping_cost' => 8.5]);
+
+check('charged no shipping, shipped by a carrier: 8.5', 8.5, $carrier_paid->free_shipping_cost(0.0, true));
+check('the customer paid shipping: nothing', 0.0, $carrier_paid->free_shipping_cost(11.37, true));
+check('not shipped by a carrier: nothing', 0.0, $carrier_paid->free_shipping_cost(0.0, false));
+check('no amount set: nothing', 0.0, (new Hyros_Order_Values())->free_shipping_cost(0.0, true));
 
 // ------------------------- payload: the example order
 
