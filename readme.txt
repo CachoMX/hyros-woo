@@ -5,7 +5,7 @@ Requires at least: 5.8
 Tested up to: 6.8
 WC requires at least: 6.0
 WC tested up to: 9.9
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 Requires PHP: 7.4
 License: GPL-2.0+
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -40,6 +40,12 @@ Optionally, define your API key in `wp-config.php` for added security:
 `define('HYROS_API_KEY', 'your-api-key-here');`
 
 == Changelog ==
+
+= 1.4.0 =
+* Feature: **Shipping cost on free-shipping orders**, a new Order Values setting. A store that offers free shipping still pays the carrier, so those orders showed too much profit in Hyros. Enter what a parcel costs you and it is added to the hard costs of every order that is shipped and whose customer was charged no shipping. Hyros does not count it as income.
+* The amount is not added to orders with paid shipping, local pickup, or nothing to ship (downloadable or virtual products).
+* A tracked sale's activity-log entry names the amount on the orders it was added to.
+* Note: optional and 0 by default. A store that sets nothing keeps sending exactly what 1.3.0 sent. Orders already in Hyros are not changed.
 
 = 1.3.0 =
 * Feature: new **Order Values** settings. Choose what is sent to Hyros with each new order. Everything is optional: a store that changes nothing keeps sending exactly what it sent before.

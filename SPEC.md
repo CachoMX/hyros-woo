@@ -1,7 +1,7 @@
 # Spec: Order values — let a store choose what HyrosWoo sends for shipping, taxes and costs
 
 Status: implemented in 1.3.0 (tasks 1-8 of `tasks/todo.md`). Not yet checked on a live store (task 9).
-The addendum at the end, **Carrier cost on free-shipping orders (1.4.0)**, is proposed and not implemented (tasks 10-14).
+The addendum at the end, **Carrier cost on free-shipping orders (1.4.0)**, is implemented (tasks 10-13). Not yet checked in a browser or on a live store (task 14).
 
 ## Objective
 
@@ -208,7 +208,7 @@ Test orders on a throwaway lead, read back with `GET /sales` and deleted afterwa
 
 # Addendum: Carrier cost on free-shipping orders (1.4.0)
 
-Status: proposed. Tech stack, commands, code style and boundaries are the ones above; this section lists only what is new.
+Status: implemented in 1.4.0 (tasks 10-13); task 14, the check on a store, is open. Tech stack, commands, code style and boundaries are the ones above; this section lists only what is new.
 
 ## Objective
 

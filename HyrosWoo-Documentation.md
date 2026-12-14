@@ -1,6 +1,6 @@
 # HyrosWoo — Plugin Documentation
 
-**Version:** 1.3.0
+**Version:** 1.4.0
 **Author:** Carlos Aragon
 **License:** GPL-2.0+
 **Text Domain:** `hyros-woo`
@@ -121,7 +121,7 @@ hyros-woo/
 │   ├── class-hyros-api.php          # REST client
 │   ├── class-hyros-tracker.php      # WC hooks: sales, ATC, consent, retries, locks
 │   ├── class-hyros-refunds.php      # Refunds: sync refunded amounts per sale, retries
-│   ├── class-hyros-order-values.php # "Order values" settings: shipping tax, cost of goods, processing cost
+│   ├── class-hyros-order-values.php # "Order values" settings: shipping tax, cost of goods, processing and free-shipping cost
 │   ├── class-hyros-settings.php     # Admin page + AJAX (405 lines)
 │   └── class-hyros-logger.php       # Audit log (494 lines)
 └── admin/
@@ -295,7 +295,7 @@ Layer 1 prevents the same PHP request from double-firing when `$order->save()` t
 | `leadIps` | `$order->get_customer_ip_address()` | Helps Hyros match to ad clicks |
 | `shippingCost` | `$order->get_shipping_total()` | Shipping without tax by default; only if > 0. Tax and adjustment: see Order values |
 | `taxes` | `$order->get_shipping_tax()` | Only with Shipping tax = `Added to taxes` and a shipping tax above 0 |
-| `hardCost` | order total × percentage + fixed amount | Only when a payment processing cost is configured |
+| `hardCost` | order total × percentage + fixed amount, plus the free-shipping cost | Only when a payment processing cost or a shipping cost on free-shipping orders is configured. See Order values |
 | `orderDiscount` | not sent | `get_discount_total()` is the same coupon money already reported per line as `itemDiscount`, and Hyros subtracts both |
 | `cartId` | `_hyros_cart_id` order meta or fresh `/carts` send | Links the sale to the previously-tracked cart |
 | `externalSubscriptionId` | `WC_Subscription` parent ID | Only for renewal orders |
@@ -317,6 +317,7 @@ WooCommerce holds every amount without tax and its tax separately. Which of the 
 | | `Stored cost excludes tax` | `costOfGoods` = cost × (1 + rate) |
 | Cost of goods adjustment | `None` (default), `Percentage`, `Fixed amount` | Applied per unit after the tax setting |
 | Payment processing cost | percentage + fixed amount, both 0 by default | Order-level `hardCost` = order total × p/100 + fixed. Not sent when 0 or when the order total is 0 |
+| Shipping cost on free-shipping orders (1.4.0) | amount per order, 0 by default | Added to the order-level `hardCost` of an order that is shipped by a carrier and whose customer was charged no shipping. See below |
 
 - `rate` is the order line's own effective rate, line tax ÷ line total, so no tax rate is configured and a line that carried no tax is sent as stored.
 - The cost-of-goods settings only matter while **Send Cost of Goods** is on.
@@ -336,6 +337,28 @@ How Hyros treats these fields (verified against the live API on 2026-12-09): `sh
 
 Cost of goods 10.15 with `Stored cost includes tax`: rate = 17.48 ÷ 76.01 = 0.22997, sent 8.2522. With `Stored cost excludes tax`: 12.4842. Processing cost 1.5% + 1.00: `hardCost` 2.6122.
 
+**Shipping cost on free-shipping orders (1.4.0).** A store that offers free shipping still pays the carrier. Hyros adds a shipping charge the customer paid to the sale's income and to its hard costs, so it leaves profit alone; a free-shipping order has neither, and its profit is too high by what the parcel cost. This setting is that cost: one amount per order, in the order's currency, on whichever tax basis the store reports its costs.
+
+The amount is added to `hardCost` when both are true:
+
+- the customer was charged no shipping (`$order->get_shipping_total()` is 0), whatever the reason: a free-shipping method, a rate of 0, a coupon;
+- a carrier delivers the order: it has at least one shipping line whose method is not WooCommerce's local pickup (`local_pickup` in the classic checkout, `pickup_location` in the block checkout). `Hyros_Tracker::ships_by_carrier()` decides this.
+
+With the amount set to 8.50:
+
+| Order | Shipping charged | Shipping line | `hardCost` |
+|---|---|---|---|
+| Free shipping above a threshold | 0 | `free_shipping` | 8.5 |
+| The same, total 120.00, processing cost 1.5% + 1.00 | 0 | `free_shipping` | 11.3 (2.8 + 8.5) |
+| Fully discounted order that ships | 0 | `free_shipping` | 8.5 |
+| Paid shipping | 11.37 | `flat_rate` | processing cost only |
+| Local pickup | 0 | `local_pickup` or `pickup_location` | processing cost only |
+| Downloadable or virtual products | 0 | none | processing cost only |
+
+- It is never sent as `shippingCost`: the customer paid no shipping, and `shippingCost` counts as income.
+- A third-party pickup point or parcel locker is a carrier shipment and gets the amount. To exclude a method, or to vary the amount by country or carrier, use the `hyros_woo_order_payload` filter.
+- The shipping adjustment above still does nothing on free shipping: it changes income, this setting adds a cost.
+
 **Storage.** One option, `hyros_woo_order_values`:
 
 ```php
@@ -346,12 +369,13 @@ Cost of goods 10.15 with `Stored cost includes tax`: rate = 17.48 ÷ 76.01 = 0.2
     'cogs_adjust'        => ['type' => 'none', 'value' => 0.0],
     'processing_percent' => 0.0,          // 0 … 100
     'processing_fixed'   => 0.0,
+    'free_shipping_cost' => 0.0,          // 1.4.0; an option saved by 1.3.0 has no such key and reads as 0
 ]
 ```
 
 `Hyros_Order_Values::sanitize()` runs on save and on every read: an unknown mode or a non-numeric value becomes the default, percentages are clamped to −100…1000, and an adjustment of 0 is stored as `none`.
 
-**Activity log.** A tracked sale's log entry and order note name the non-default options that were applied, for example `Order values: shipping tax included in shipping; processing cost 1.5% + 1`. With the defaults the entry is unchanged.
+**Activity log.** A tracked sale's log entry and order note name the non-default options that were applied, for example `Order values: shipping tax included in shipping; processing cost 1.5% + 1`. With the defaults the entry is unchanged. The free-shipping cost is named only on the orders it was added to: `Order values: free-shipping cost 8.5`.
 
 **Filter.** For anything the settings do not cover, `hyros_woo_order_payload` receives the final payload just before it is sent. A callback that returns a non-array is ignored.
 

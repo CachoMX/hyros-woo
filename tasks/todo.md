@@ -179,7 +179,7 @@ Plan: [plan.md](plan.md), addendum. Spec: [SPEC.md](../SPEC.md), addendum. Same 
 
 ## Phase 5 — Release
 
-- [ ] **Task 13: Docs, changelog, version 1.4.0**
+- [x] **Task 13: Docs, changelog, version 1.4.0**
   - Description: document the control, its rules and the worked example; add the option key to the option reference; changelog entry; bump the version.
   - Acceptance:
     - [ ] `HyrosWoo-Documentation.md` describes the control in the "Order values" section, with the table of which orders get the amount.
